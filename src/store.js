@@ -64,7 +64,7 @@ const DEFAULT_SETTINGS = {
   updateSource: '', // 'owner/repo' on GitHub, or an https folder with latest.yml
   backgroundDownloadUpdates: true, // updates arrive ready to install
   startWithWindows: false,
-  minimizeToTray: true,
+  minimizeToTray: process.platform !== 'linux', // many Linux desktops show no tray icon, so closing must not hide the only window
   reapplyOnStartup: true,
   ultimatePlanGuid: null,
   aiProvider: 'claude', // claude | ollama

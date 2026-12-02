@@ -250,10 +250,16 @@ function createMainWindow(hidden, focusWhenReady = false) {
   allowPadHid(mainWin.webContents.session);
   mainWin.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWin.on('close', (e) => {
-    if (!quitting && settings.get().minimizeToTray) {
+    if (quitting) return;
+    if (settings.get().minimizeToTray) {
       e.preventDefault();
       mainWin.hide();
+      return;
     }
+    // Closing the window is quitting. The always-on overlay window would otherwise keep the app alive
+    // with no main window to bring back (the default on Linux, where many desktops show no tray icon).
+    quitting = true;
+    app.quit();
   });
   // Opening the window checks for updates too (at most every 10 minutes).
   mainWin.on('show', () => updates && updates.maybeCheck && updates.maybeCheck());
@@ -266,8 +272,16 @@ function createMainWindow(hidden, focusWhenReady = false) {
 }
 
 function showMain() {
-  if (!mainWin || mainWin.isDestroyed()) {
+  if (quitting) return;
+  if (!mainWin) {
+    // Boot has not built the window yet (it may still be waiting for the admin check): show it as soon as it exists.
     showWhenReady = true;
+    return;
+  }
+  if (mainWin.isDestroyed()) {
+    // Still running (tray, second launch, update): build a fresh window instead of sending show() nowhere.
+    if (app.isReady()) createMainWindow(false, true);
+    else showWhenReady = true;
     return;
   }
   if (mainWin.isMinimized()) mainWin.restore();

@@ -5,6 +5,7 @@ Made by TwicyTom.
 
 ### ⬇️ [Download the latest version](https://github.com/toer15/frameforge/releases/latest) &nbsp;·&nbsp; 🌐 [Website](https://toer15.github.io/frameforge/)
 Click **FrameForge-Setup-x.x.x.exe** under *Assets*. Updates arrive inside the app after that.
+On Linux, download the **AppImage** or **.deb** from the same release — see [Linux](#linux).
 
 ![FrameForge tuning a PC](images/running.png)
 
@@ -45,9 +46,32 @@ FrameForge makes a Windows restore point before it changes anything.
    code-signed yet — click **More info → Run anyway**.
 2. Say **Yes** to the administrator prompt. Power plans, GPU scheduling and restore points need it.
 
+## Linux
+
+Every release carries a Linux build next to the Windows installer:
+
+- **Ubuntu / Debian / Linux Mint:** download **FrameForge-Linux-x.x.x-amd64.deb** and install it:
+  `sudo apt install ./FrameForge-Linux-x.x.x-amd64.deb`. This is the recommended way — the package sets up
+  Chromium’s sandbox and adds FrameForge to your applications menu.
+- **Other distributions:** download **FrameForge-Linux-x.x.x-x86_64.AppImage**, make it executable
+  (`chmod +x FrameForge-Linux-x.x.x-x86_64.AppImage`) and run it.
+
+On Linux FrameForge opens in demo mode: the whole app runs — Home, Tweaks, the Controller tab, the FPS
+limiter, Cleaner, Virus scan and the AI chat — but the Windows tuning, scans and overlays are shown as a
+demo and do not change your Linux PC. Demo mode also uses FrameForge’s sample PC (a Ryzen 7 7800X3D and
+a Radeon RX 7900 XT) and sample temperatures and FPS, so Home and the AI chat are not describing your
+Linux machine. The Controller tab reads a real pad through the Gamepad API and WebHID. Many Linux
+desktops have no tray icon, so closing the window quits FrameForge by default; “Keep running in the tray
+when closed” in Settings turns that back on.
+
+The AppImage updates itself from this page in the app; a `.deb` install is updated by installing the
+next release’s `.deb`. If an AppImage refuses to start on Ubuntu 24.04 (Chromium’s sandbox is
+restricted there), install the `.deb` instead or start the AppImage with `--no-sandbox`.
+
 ## ⚠️ Beta
 
-This is an early version. It has been tested in a sample setup but not yet on many real PCs.
+This is an early version. It has been tested in a sample setup but not yet on many real PCs. The Linux
+build runs the app in demo mode and is meant for trying FrameForge, not for tuning a Linux PC.
 If something goes wrong, use **Undo all changes**, or Windows System Restore with the restore point
 "FrameForge - before optimizing". Chris Titus tweaks are undone with his tool's own Undo button
 (Fix mode → Open Chris Titus tool).

@@ -1,4 +1,4 @@
-# Builds FrameForge on a real Windows machine and publishes it as a GitHub Release.
+# Builds FrameForge on real Windows and Linux machines and publishes both builds as one GitHub Release.
 # Every installed copy of FrameForge checks this repo's releases and shows the update popup.
 #
 # To release a new version: raise "version" in package.json, write what's new in release-notes.md,
@@ -18,6 +18,9 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      skip: ${{ steps.check.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
 
@@ -57,7 +60,76 @@ jobs:
         run: npx electron-builder --win nsis --x64 --publish always -c.releaseInfo.releaseNotesFile=release-notes.md
 
       - name: Put release-notes.md on the release page
+        if: steps.check.outputs.skip != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit "v${{ steps.check.outputs.version }}" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md --title "FrameForge ${{ steps.check.outputs.version }}"
+
+  linux:
+    # Runs after the Windows job, so the release and its Windows files already exist before this adds
+    # the Linux ones. It still runs when the Windows job skipped an already-released version: that
+    # makes a re-run repair a published release whose Linux files are missing.
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22 # the smoke test uses Node's built-in WebSocket
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build the AppImage and the .deb
+        run: npx electron-builder --linux --x64 --publish never
+
+      - name: Install a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth
+
+      - name: Start the AppImage and check its window really renders
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          chmod +x dist/*.AppImage
+          ( cd /tmp && "$GITHUB_WORKSPACE"/dist/*.AppImage --appimage-extract >/dev/null )
+          setsid timeout 60s xvfb-run -a /tmp/squashfs-root/frameforge \
+            --no-sandbox --disable-gpu --in-process-gpu --disable-dev-shm-usage \
+            --user-data-dir=/tmp/ff-smoke-appimage --remote-debugging-port=9222 \
+            > /tmp/frameforge-appimage.log 2>&1 &
+          app=$!
+          trap 'kill -- -"$app" 2>/dev/null || true' EXIT
+          node build/linux-smoke.js 9222 "$version"
+          sleep 2
+          kill -0 "$app" # still running, not crashed after painting
+          tail -5 /tmp/frameforge-appimage.log || true
+
+      - name: Install the .deb and start it the way the README tells people to
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          sudo apt-get install -y --no-install-recommends ./dist/*.deb
+          dpkg -s frameforge | sed -n '1,4p'
+          # No --no-sandbox here: this is the installed app, so the .deb's setuid chrome-sandbox must work.
+          setsid timeout 60s xvfb-run -a /opt/FrameForge/frameforge \
+            --disable-gpu --in-process-gpu --disable-dev-shm-usage \
+            --user-data-dir=/tmp/ff-smoke-deb --remote-debugging-port=9223 \
+            > /tmp/frameforge-deb.log 2>&1 &
+          app=$!
+          trap 'kill -- -"$app" 2>/dev/null || true' EXIT
+          node build/linux-smoke.js 9223 "$version"
+          sleep 2
+          kill -0 "$app"
+          tail -5 /tmp/frameforge-deb.log || true
+
+      - name: Attach the Linux build to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -s dist/latest-linux.yml
+          files=(dist/latest-linux.yml dist/*.AppImage dist/*.deb)
+          gh release upload "v${{ needs.build.outputs.version }}" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber

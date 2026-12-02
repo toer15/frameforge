@@ -11,9 +11,11 @@ The owner wants the release shipped, not just the code. After any change that sh
 3. Run the checks that cover the change: `node --check` on edited JS, plus the relevant
    `node --test tests/<name>.test.js` files (the whole non-UI suite is a good default).
 4. Commit everything and `git push origin main`.
-5. The `Release` GitHub Actions workflow builds the NSIS installer on `windows-latest` and publishes the
-   GitHub release. It only runs when `package.json` changed on `main`; its assets are
-   `FrameForge-Setup-<version>.exe`, `latest.yml` and the blockmap.
+5. The `Release` GitHub Actions workflow builds the NSIS installer on `windows-latest` and the AppImage
+   and `.deb` on `ubuntu-latest`, then publishes them to one GitHub release. It only runs when
+   `package.json` changed on `main`; its assets are `FrameForge-Setup-<version>.exe`, `latest.yml` and the
+   blockmap from Windows, plus `FrameForge-Linux-<version>-x86_64.AppImage`, `FrameForge-Linux-<version>-amd64.deb`
+   and `latest-linux.yml` from Linux.
 6. Watch it with `gh run list --workflow=release.yml` / `gh run watch <run-id>`, then confirm the release and
    assets with `gh release view v<version> --repo toer15/frameforge`.
 

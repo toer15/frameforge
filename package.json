@@ -1,14 +1,16 @@
 {
   "name": "frameforge",
   "productName": "FrameForge",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "description": "FrameForge – automatic PC best gaming performance assistant for AMD and NVIDIA rigs",
   "main": "main.js",
   "author": "TwicyTom",
   "license": "MIT",
+  "homepage": "https://github.com/toer15/frameforge",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win nsis --x64 --publish never",
+    "dist:linux": "electron-builder --linux --x64 --publish never",
     "release": "electron-builder --win nsis --x64 --publish always"
   },
   "dependencies": {
@@ -62,6 +64,51 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "deleteAppDataOnUninstall": false
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "Game",
+      "synopsis": "Automatic gaming performance and controller tuning",
+      "description": "FrameForge tunes a gaming PC for speed, keeps it that way, and shows your controller live. The Linux build opens the whole app in demo mode.",
+      "maintainer": "TwicyTom <toer15@users.noreply.github.com>",
+      "executableName": "frameforge",
+      "artifactName": "FrameForge-Linux-${version}-${arch}.${ext}",
+      "desktop": {
+        "Keywords": "gaming;fps;performance;controller;"
+      }
+    },
+    "deb": {
+      "packageCategory": "games",
+      "afterInstall": "build/linux-after-install.tpl",
+      "recommends": [
+        "libayatana-appindicator3-1 | libappindicator3-1"
+      ],
+      "depends": [
+        "libgtk-3-0 | libgtk-3-0t64",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "libatspi2.0-0 | libatspi2.0-0t64",
+        "libsecret-1-0",
+        "libgbm1",
+        "libdrm2",
+        "xdg-utils"
+      ]
     },
     "publish": [
       {

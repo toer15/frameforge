@@ -1,3 +1,13 @@
+**FrameForge 1.19.0: FrameForge on Linux**
+
+- FrameForge now ships a Linux build beside the Windows installer: **FrameForge-Linux-1.19.0-x86_64.AppImage** and **FrameForge-Linux-1.19.0-amd64.deb** (Ubuntu/Debian) are on this release page.
+- The Linux build opens the full app — Home, Tweaks, Controller, FPS limiter, Cleaner, Virus scan and the AI chat. It runs in demo mode: the Windows tuning, scans and overlays are shown but do not change your Linux PC, and Home shows FrameForge’s sample PC (Ryzen 7 7800X3D / Radeon RX 7900 XT) with simulated temperatures and FPS instead of your own hardware.
+- The Controller tab works with a real pad on Linux through the Gamepad API and WebHID.
+- Closing the window quits FrameForge on Linux by default, because many Linux desktops show no tray icon. “Keep running in the tray when closed” in Settings turns it back on.
+- On Windows the only change: with “Keep running in the tray when closed” switched off, closing the window now quits FrameForge instead of leaving it running in the background.
+
+## Previous release
+
 **FrameForge 1.18.0: live FPS everywhere, hardware that always detects right**
 
 - The FPS counter now shows live FPS in lobbies, menus and loading screens as well as in matches. It no longer waits for a match to be recognised as “a game”: every app that presents frames is measured.
