@@ -4,6 +4,8 @@ const path = require('path');
 const fs = require('fs');
 
 const { run, ps, isAdmin, sleep, IS_WIN, DEMO } = require('./src/util');
+const linux = require('./src/linux');
+const LINUX = process.platform === 'linux';
 const os = require('os');
 const { settings, changes, problems, backup } = require('./src/store');
 const fixes = require('./src/fixes');
@@ -34,6 +36,16 @@ const overlayCore = require('./renderer/overlay-core'); // the overlay's allowed
 const { GameWatch, isDesktopApp } = require('./src/gamewatch');
 
 app.setAppUserModelId('com.twicytom.frameforge');
+
+// Linux: ask for the desktop's native display server (Wayland where it exists, X11 otherwise) instead of
+// going through XWayland, and let Chromium use the graphics card for rasterising the page. On a Wayland
+// desktop that is the difference between a 60 Hz-feeling window and a smooth one, and zero-copy keeps the
+// temperature and sensor numbers from ever causing a repaint stall.
+if (LINUX) {
+  app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+  app.commandLine.appendSwitch('enable-gpu-rasterization');
+  app.commandLine.appendSwitch('enable-zero-copy');
+}
 
 let mainWin = null;
 let overlayWin = null;
@@ -102,6 +114,13 @@ async function boot() {
   scanjob.init({ send, onFinished: onScanFinished });
   updates = updater.setup({ send, getSettings: settings.get, onEvent: onUpdateEvent, isActive: () => !windowHidden() && mainWin.isFocused() });
 
+  // Linux is a first-class target: real tuning, real sensors, a real Game Booster. None of the Windows
+  // machinery below (WMI, PowerShell, Defender, PresentMon, restore points) runs here.
+  if (LINUX) {
+    await bootLinux();
+    return;
+  }
+
   reclassifyOldCttProblem();
   rig = await hardware.scan(settings.get().manualHardware).catch(() => null);
   applyProfileIfAuto();
@@ -165,6 +184,100 @@ async function boot() {
     settings.set({ autoMode: false, restartedNotice: true });
     rebuildTrayMenu();
   }
+}
+
+/**
+ * Linux startup. The page is already open; this is everything the Linux side needs: the engine holding the
+ * backup store, the passive sensor reader, the Game Booster and the cache cleaner, plus the tuning that
+ * kernel/device files forget across a reboot.
+ */
+async function bootLinux() {
+  linuxEngine = new linux.LinuxEngine({
+    backup,
+    changes,
+    settings,
+    onStep: (e) => step(e),
+  });
+  linuxBoost = new linux.LinuxBoost({ extraGames: settings.get().linuxGameNames || [] });
+  linuxCleaner = new linux.LinuxCleaner();
+  rig = await linuxEngine.detect(settings.get().manualHardware).catch(() => null);
+  // Only an NVIDIA machine needs nvidia-smi polled every two seconds; on AMD/Intel it is pure overhead.
+  linuxSensors = new linux.LinuxSensors({ nvidia: rig && rig.gpu ? rig.gpu.vendor === 'nvidia' : null });
+  linuxSensors.start();
+  send('rig', rig);
+  setInterval(telemetryTick, 1000);
+  setInterval(linuxBoostTick, 2500);
+  await refreshLinuxSnapshot().catch(() => {});
+  // CPU governor, kernel settings and device power levels are reset by a reboot. If Auto Mode is on, put the
+  // saved tuning back by itself — that is the Linux equivalent of Windows' "reapply on start".
+  if (settings.get().autoMode && settings.get().reapplyOnStartup && !process.argv.includes('--no-reapply')) {
+    setTimeout(() => runLinuxAuto(true, { quiet: true }), 4000);
+  }
+  rebuildTrayMenu();
+}
+
+/** Every number the Linux page and the AI need about the current tuning. */
+async function refreshLinuxSnapshot() {
+  if (!linuxEngine) return null;
+  linuxSnapshot = await linuxEngine.state();
+  send('linux:state', linuxSnapshot);
+  return linuxSnapshot;
+}
+
+async function linuxBoostTick() {
+  if (!linuxBoost) return;
+  const on = boosterEnabled();
+  const changed = await linuxBoost.tick({ enabled: on }).catch(() => false);
+  if (changed) {
+    send('boost', { ...linuxBoost.status(), enabled: on });
+    refreshLinuxSnapshot().catch(() => {});
+  }
+}
+
+/** The Linux Auto Mode: one password prompt for every recommended tweak, and one to undo them. */
+async function runLinuxAuto(on, { quiet = false } = {}) {
+  if (!linuxEngine) return { ok: false, message: 'The Linux engine is not ready yet.' };
+  if (busy) return { busy: true };
+  busy = true;
+  stopRequested = false;
+  lastRunLog = [];
+  send('auto:busy', { on, quiet });
+  let result = { ok: false, message: 'Nothing was changed.' };
+  try {
+    if (on) {
+      const list = await linuxEngine.snapshot();
+      const ids = list.filter((t) => t.state.available && !t.state.on).map((t) => t.id);
+      runState = { on, done: 0, total: ids.length, current: 'Applying Linux gaming tweaks' };
+      sendProgress();
+      result = ids.length ? await linuxEngine.apply(ids, { quiet }) : { ok: true, message: 'Everything recommended is already on.' };
+      if (result.ok) settings.set({ autoMode: true, lastBoot: Date.now(), restartedNotice: false });
+    } else {
+      const ids = linuxEngine.catalog().map((t) => t.id);
+      result = await linuxEngine.revert(ids);
+      if (result.ok) settings.set({ autoMode: false });
+    }
+    runState = { on, done: 1, total: 1, current: '' };
+    sendProgress();
+  } catch (e) {
+    result = { ok: false, message: String(e.message || e) };
+  } finally {
+    busy = false;
+    runState = null;
+    if (!result.ok) step({ id: 'linux_tuning', name: 'Linux tuning', status: 'warn', message: result.message });
+    await refreshLinuxSnapshot().catch(() => {});
+    rebuildTrayMenu();
+    send('auto:done', {
+      on,
+      ok: !!result.ok,
+      message: result.message || '',
+      needsReboot: false,
+      active: linuxSnapshot ? linuxSnapshot.active : 0,
+      quiet,
+      stopped: false,
+      unresolved: result.ok ? 0 : 1,
+    });
+  }
+  return result;
 }
 
 /** When Windows last started (to the minute). */
@@ -347,8 +460,12 @@ function rebuildTrayMenu() {
     Menu.buildFromTemplate([
       { label: 'Open FrameForge', click: showMain },
       ...(restartTimer ? [{ label: 'Cancel the restart', click: cancelRestart }] : []),
-      busy ? { label: 'Stop Auto Mode', click: stopAuto } : { label: s.autoMode ? 'Auto Mode: on' : 'Auto Mode: off', enabled: false },
-      { label: 'Show/hide overlay', click: toggleOverlay },
+      busy
+        ? LINUX
+          ? { label: 'Applying Linux tweaks…', enabled: false }
+          : { label: 'Stop Auto Mode', click: stopAuto }
+        : { label: s.autoMode ? 'Auto Mode: on' : 'Auto Mode: off', enabled: false },
+      ...(LINUX ? [] : [{ label: 'Show/hide overlay', click: toggleOverlay }]),
       { type: 'separator' },
       u.status === 'ready'
         ? { label: `Update to ${u.version} now`, click: updateNow }
@@ -391,6 +508,7 @@ function placeOverlay() {
 }
 
 function applyOverlay() {
+  if (LINUX) return; // the Windows overlay reads Windows sensors; Linux has the real FPS/temperature page instead
   if (!overlayWanted()) {
     if (overlayWin) {
       overlayWin.destroy();
@@ -457,6 +575,7 @@ function toggleOverlay() {
 /** Registers the overlay shortcut. Returns false when it couldn't (invalid, or another program already owns it). */
 function registerHotkey() {
   globalShortcut.unregisterAll();
+  if (LINUX) return true; // leave Ctrl+Shift+F to the game or the desktop on Linux
   const key = settings.get().overlayHotkey;
   try {
     if (key) return globalShortcut.register(key.replace(/Ctrl/i, 'CommandOrControl'), toggleOverlay) && globalShortcut.isRegistered(key.replace(/Ctrl/i, 'CommandOrControl'));
@@ -477,6 +596,10 @@ async function setStartWithWindows(on) {
 // ---------- Monitoring ----------
 
 function applyMonitoring() {
+  if (LINUX) {
+    if (linuxSensors) linuxSensors.start();
+    return;
+  }
   const s = settings.get();
   sensors.start(rig && rig.gpu ? rig.gpu.vendor : null, { performanceMode: !!s.windowsPerformanceMode });
   if (!DEMO) {
@@ -493,7 +616,15 @@ let statsTick = 0;
 let lastStats = null;
 let lastRunLog = [];
 let runQuiet = false;
+// Linux: the real tuning engine, live sensors, the Game Booster and the cache cleaner.
+let linuxEngine = null;
+let linuxSensors = null;
+let linuxBoost = null;
+let linuxCleaner = null;
+let linuxSnapshot = null;
+let lxTick = 0;
 function telemetryTick() {
+  if (LINUX) return linuxTelemetryTick();
   const s = settings.get();
   // If PresentMon exited (driver update, ETW session reset), start it again instead of leaving the
   // FPS counter blank until FrameForge is restarted. ensure() backs off, so a PresentMon that cannot
@@ -545,8 +676,32 @@ function telemetryTick() {
   if (overlayWin && !overlayWin.isDestroyed()) overlayWin.webContents.send('stats', stats);
 }
 
+/** Linux: the same stats message the page already understands, from sysfs and procfs only. */
+function linuxTelemetryTick() {
+  lxTick++;
+  // A game is the priority, not the window behind it: during a game the page updates every two seconds
+  // instead of every second, so FrameForge costs less while frames matter.
+  if (linuxBoost && linuxBoost.active && lxTick % 2 === 0) return;
+  const t = linuxSensors ? linuxSensors.readAll() : { sources: {} };
+  const stats = {
+    ...t,
+    fps: null,
+    fpsEnabled: false,
+    tempEnabled: true,
+    fpsReady: false,
+    fpsError: null,
+    sensorsReady: true,
+    ramTotal: Math.round((os.totalmem() / 1073741824) * 10) / 10,
+    ramUsed: Math.round(((os.totalmem() - os.freemem()) / 1073741824) * 10) / 10,
+    cap: null,
+    boost: { ...(linuxBoost ? linuxBoost.status() : { active: false }), enabled: boosterEnabled() },
+  };
+  lastStats = stats;
+  send('stats', stats);
+}
+
 function liveFpsTick() {
-  if (!lastStats) return;
+  if (LINUX || !lastStats) return;
   const s = settings.get();
   const f = !s.fpsCounter ? null : DEMO ? lastStats.fps : fps.read();
   const update = { fps: f, fpsEnabled: !!s.fpsCounter, fpsReady: lastStats.fpsReady, fpsError: lastStats.fpsError || null };
@@ -595,6 +750,7 @@ function hotNow(kind) {
 /** A game (or anything that keeps the graphics card busy) ran in the last minute. */
 function gameRunning() {
   if (process.env.FRAMEFORGE_FAKE_GAME === '1') return true;
+  if (LINUX) return !!(linuxBoost && linuxBoost.active);
   if (DEMO) return false;
   return gameWatch.running();
 }
@@ -611,6 +767,7 @@ function idleMinutes() {
 // ---------- Auto Mode ----------
 
 function applyProfileIfAuto() {
+  if (LINUX) return; // Linux has its own tuning list; Windows' preset list does not describe it
   const s = settings.get();
   if (!rig || s.tweaksCustomized) return;
   const p = presets.compose(s.preset, s.smartProfile ? rig : null);
@@ -2272,6 +2429,32 @@ ipcMain.handle('fix:background', () => backgroundFix('manual'));
 /** Everything the AI should know about this PC right now. */
 function aiContext() {
   const s = settings.get();
+  if (LINUX) {
+    const lx = linuxSnapshot;
+    return {
+      now: new Date().toString(),
+      app: { name: 'FrameForge', version: app.getVersion(), linux: true, demoMode: process.env.FRAMEFORGE_DEMO === '1' },
+      autoMode: { on: !!s.autoMode, runningNow: busy, lastRunSteps: lastRunLog.slice(-30) },
+      pc: rig,
+      liveSensors: lastStats && {
+        cpuTempC: lastStats.cpuTemp,
+        gpuTempC: lastStats.gpuTemp,
+        cpuLoadPct: lastStats.cpuLoad,
+        gpuLoadPct: lastStats.gpuLoad,
+        sources: lastStats.sources,
+      },
+      linuxSession: lx ? lx.session : null,
+      linuxRights: lx ? lx.rights : null,
+      linuxTweaks: lx
+        ? lx.tweaks.map((t) => ({ id: t.id, name: t.name, whatItDoes: t.desc, available: t.available, on: t.on, currentValue: t.value, appliedByFrameForge: t.byFrameForge }))
+        : [],
+      linuxChecks: lx ? lx.checks.map((c) => ({ id: c.id, title: c.title, body: c.body, fixableByFrameForge: !!c.fix, action: c.action })) : [],
+      linuxTools: lx ? lx.tools.map((t) => ({ name: t.name, installed: t.installed, installCommand: t.install, what: t.what })) : [],
+      linuxGameBooster: linuxBoost ? { ...linuxBoost.status(), enabled: boosterEnabled() } : null,
+      whatFrameForgeChanged: changeList().entries.map((e) => ({ name: e.name, when: new Date(e.at).toString(), stillActive: e.undoable, summary: e.summary, exactChanges: e.details })),
+      updates: updates && updates.state,
+    };
+  }
   const prof = rig ? presets.compose(s.preset, s.smartProfile ? rig : null) : null;
   const vg = rig && optimizer.VENDOR_GUIDES[rig.gpu.vendor];
   return {
@@ -2312,6 +2495,7 @@ function aiEvent(ev) {
 
 /** Whatever the AI does, the app's lists (Fix mode, changes) are refreshed right after. */
 async function aiTool(name, input) {
+  if (LINUX) return { ok: false, message: 'On Linux, FrameForge applies its own tuning from the Linux tab. Open it to switch a tweak on or off.' };
   try {
     return await aiToolRun(name, input);
   } finally {
@@ -2496,21 +2680,24 @@ ipcMain.handle('ai:send', async (_e, text) => {
 ipcMain.handle('app:info', () => ({
   version: app.getVersion(),
   admin,
-  demo: DEMO,
+  demo: LINUX ? process.env.FRAMEFORGE_DEMO === '1' : DEMO,
+  linux: LINUX,
   platform: process.platform,
-  active: optimizer.activeCount(),
+  active: LINUX ? (linuxSnapshot ? linuxSnapshot.active : 0) : optimizer.activeCount(),
 }));
 ipcMain.handle('rig:get', () => rig);
 ipcMain.handle('rig:scan', async () => {
-  rig = await hardware.scan(settings.get().manualHardware);
+  rig = LINUX ? await linuxEngine.detect(settings.get().manualHardware) : await hardware.scan(settings.get().manualHardware);
   applyProfileIfAuto();
-  sensors.start(rig.gpu.vendor);
+  if (!LINUX) sensors.start(rig.gpu.vendor);
+  await refreshLinuxSnapshot().catch(() => {});
   return rig;
 });
 ipcMain.handle('rig:setManual', async (_e, manual) => {
   settings.set({ manualHardware: manual });
-  rig = await hardware.scan(manual);
+  rig = LINUX ? await linuxEngine.detect(manual) : await hardware.scan(manual);
   applyProfileIfAuto();
+  await refreshLinuxSnapshot().catch(() => {});
   return rig;
 });
 ipcMain.handle('profile:get', () => {
@@ -2534,7 +2721,7 @@ ipcMain.handle('preset:set', async (_e, id) => {
   settings.set({ preset: id, tweaksCustomized: false });
   applyProfileIfAuto();
   // If Auto Mode is on, switch the PC over to the new preset right away.
-  if (settings.get().autoMode && !busy) setTimeout(() => runAuto(true), 50);
+  if (settings.get().autoMode && !busy) setTimeout(() => (LINUX ? runLinuxAuto(true) : runAuto(true)), 50);
   return settings.get();
 });
 ipcMain.handle('changes:get', () => changeList());
@@ -2550,7 +2737,7 @@ ipcMain.handle('auto:offKeep', () => {
   if (busy) return false;
   settings.set({ autoMode: false });
   rebuildTrayMenu();
-  send('auto:done', { on: false, needsReboot: false, active: optimizer.activeCount(), kept: true });
+  send('auto:done', { on: false, needsReboot: false, active: LINUX ? (linuxSnapshot ? linuxSnapshot.active : 0) : optimizer.activeCount(), kept: true });
   return true;
 });
 ipcMain.handle('profile:reset', () => {
@@ -2587,6 +2774,7 @@ ipcMain.handle('settings:set', async (_e, patch) => {
   if ('overlayPosition' in patch && !overlayCore.POSITIONS.includes(patch.overlayPosition)) patch.overlayPosition = 'top-left';
   const before = settings.get();
   const s = settings.set(patch);
+  if (LINUX && linuxBoost && Array.isArray(patch.linuxGameNames)) linuxBoost.setExtraGames(patch.linuxGameNames);
   if ('autoCheckUpdates' in patch && updates) updates.settingsChanged();
   // Switching automatic fixes on should start fixing at once, not at the next two-minute check.
   if ('autoFix' in patch && s.autoFix) backgroundFixSoon('auto-fix-on', 1500);
@@ -2617,9 +2805,64 @@ ipcMain.handle('settings:set', async (_e, patch) => {
   if (patch.windowsPerformanceMode && sensors.warning && !hotkeyFailed) return { ...settings.get(), _warning: sensors.warning };
   return hotkeyFailed ? { ...settings.get(), _error: `“${s.overlayHotkey}” couldn’t be registered — another program is probably using it. Pick a different shortcut.` } : settings.get();
 });
-ipcMain.handle('auto:set', (_e, on) => runAuto(!!on));
-ipcMain.handle('auto:stop', () => stopAuto());
+ipcMain.handle('auto:set', (_e, on) => (LINUX ? runLinuxAuto(!!on) : runAuto(!!on)));
+ipcMain.handle('auto:stop', () => (LINUX ? false : stopAuto()));
 ipcMain.handle('auto:state', () => ({ busy, progress: runState }));
+
+// ---------- Linux: real tuning, real sensors, real Game Booster ----------
+ipcMain.handle('linux:state', async () => (LINUX ? refreshLinuxSnapshot() : null));
+ipcMain.handle('linux:set', async (_e, id, on) => {
+  if (!LINUX || !linuxEngine) return { ok: false, message: 'Linux tuning is not available in this build.' };
+  if (busy) return { ok: false, message: 'FrameForge is busy with another change. Try again in a moment.' };
+  busy = true;
+  try {
+    const r = on ? await linuxEngine.apply([String(id)]) : await linuxEngine.revert([String(id)]);
+    await refreshLinuxSnapshot();
+    return { ...r, state: linuxSnapshot };
+  } catch (e) {
+    return { ok: false, message: String(e.message || e) };
+  } finally {
+    busy = false;
+  }
+});
+ipcMain.handle('linux:auto', (_e, on) => runLinuxAuto(!!on));
+ipcMain.handle('linux:boost', async (_e, on) => {
+  if (!LINUX) return { ok: false };
+  boostOn.at = 0;
+  if (on) backup.put('game_priority_boost', { active: true });
+  else {
+    backup.remove('game_priority_boost');
+    if (linuxBoost) await linuxBoost.restore();
+  }
+  const status = { ...(linuxBoost ? linuxBoost.status() : { active: false }), enabled: !!on };
+  send('boost', status);
+  return { ok: true, ...status };
+});
+ipcMain.handle('linux:check', async (_e, id) => {
+  if (!LINUX || !linuxEngine) return { ok: false };
+  busy = true;
+  try {
+    const r = await linuxEngine.runCheck(String(id));
+    await refreshLinuxSnapshot();
+    return { ...r, state: linuxSnapshot };
+  } catch (e) {
+    return { ok: false, message: String(e.message || e) };
+  } finally {
+    busy = false;
+  }
+});
+ipcMain.handle('linux:caches', async () => (LINUX && linuxCleaner ? linuxCleaner.scan() : null));
+ipcMain.handle('linux:clean', async (_e, ids) => {
+  if (!LINUX || !linuxCleaner) return { ok: false };
+  const r = await linuxCleaner.clean(Array.isArray(ids) ? ids.slice(0, 12) : []);
+  return r;
+});
+ipcMain.handle('linux:copy', (_e, text) => {
+  // A tuning script can be several KB; truncating it would paste a broken command.
+  clipboard.writeText(String(text || '').slice(0, 20000));
+  return true;
+});
+ipcMain.handle('linux:refresh', () => (LINUX ? refreshLinuxSnapshot() : null));
 ipcMain.handle('tools:status', () => tools.status());
 ipcMain.handle('ctt:open', async () => {
   try {
@@ -2684,6 +2927,14 @@ ipcMain.on('window:close', () => mainWin && mainWin.close());
 app.on('before-quit', () => {
   quitting = true;
   globalShortcut.unregisterAll();
+  if (LINUX) {
+    if (linuxSensors) linuxSensors.stop();
+    // Every background app gets its CPU priority back before FrameForge exits, including when the window
+    // is closed. Synchronous on purpose: it finishes before Electron quits and never fights an update's
+    // own quit-and-install.
+    if (linuxBoost) linuxBoost.restoreSync();
+    return;
+  }
   sensors.stop();
   fps.stop(tools.presentMonPath());
   // Give background apps their normal priority back (not waited for — quitting must stay instant).

@@ -1,8 +1,8 @@
 {
   "name": "frameforge",
   "productName": "FrameForge",
-  "version": "1.19.0",
-  "description": "FrameForge – automatic PC best gaming performance assistant for AMD and NVIDIA rigs",
+  "version": "1.20.0",
+  "description": "FrameForge – real gaming performance tuning for Windows and Linux, with a Game Booster, cleaner and controller tools",
   "main": "main.js",
   "author": "TwicyTom",
   "license": "MIT",
@@ -83,12 +83,13 @@
       "icon": "build/icon.png",
       "category": "Game",
       "synopsis": "Automatic gaming performance and controller tuning",
-      "description": "FrameForge tunes a gaming PC for speed, keeps it that way, and shows your controller live. The Linux build opens the whole app in demo mode.",
+      "description": "FrameForge tunes Linux and Windows for gaming: CPU governor and power profile, kernel and PCIe settings, a real Game Booster, and an undo for every change.",
       "maintainer": "TwicyTom <toer15@users.noreply.github.com>",
       "executableName": "frameforge",
       "artifactName": "FrameForge-Linux-${version}-${arch}.${ext}",
       "desktop": {
-        "Keywords": "gaming;fps;performance;controller;"
+        "Keywords": "gaming;fps;performance;controller;",
+        "StartupWMClass": "FrameForge"
       }
     },
     "deb": {

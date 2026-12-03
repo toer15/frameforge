@@ -1,6 +1,6 @@
 # FrameForge
 
-**Automatic gaming performance for Windows 10/11 — AMD, NVIDIA and Intel.**
+**Automatic gaming performance for Windows 10/11 and Linux — AMD, NVIDIA and Intel.**
 Made by TwicyTom.
 
 ### ⬇️ [Download the latest version](https://github.com/toer15/frameforge/releases/latest) &nbsp;·&nbsp; 🌐 [Website](https://toer15.github.io/frameforge/)
@@ -52,17 +52,47 @@ Every release carries a Linux build next to the Windows installer:
 
 - **Ubuntu / Debian / Linux Mint:** download **FrameForge-Linux-x.x.x-amd64.deb** and install it:
   `sudo apt install ./FrameForge-Linux-x.x.x-amd64.deb`. This is the recommended way — the package sets up
-  Chromium’s sandbox and adds FrameForge to your applications menu.
+  Chromium’s sandbox, adds FrameForge to your applications menu and makes the window use the native
+  Wayland/X11 path.
 - **Other distributions:** download **FrameForge-Linux-x.x.x-x86_64.AppImage**, make it executable
   (`chmod +x FrameForge-Linux-x.x.x-x86_64.AppImage`) and run it.
 
-On Linux FrameForge opens in demo mode: the whole app runs — Home, Tweaks, the Controller tab, the FPS
-limiter, Cleaner, Virus scan and the AI chat — but the Windows tuning, scans and overlays are shown as a
-demo and do not change your Linux PC. Demo mode also uses FrameForge’s sample PC (a Ryzen 7 7800X3D and
-a Radeon RX 7900 XT) and sample temperatures and FPS, so Home and the AI chat are not describing your
-Linux machine. The Controller tab reads a real pad through the Gamepad API and WebHID. Many Linux
-desktops have no tray icon, so closing the window quits FrameForge by default; “Keep running in the tray
-when closed” in Settings turns that back on.
+**Linux is a real target, not a demo.** FrameForge reads your actual machine from `sysfs`, `procfs` and
+DRM, and its **Linux** page tunes it for gaming:
+
+- **CPU and power:** `performance` governor, `performance` energy-perf bias on Intel and AMD, CPU boost on,
+  the ACPI platform profile (when the firmware offers one) and power-profiles-daemon set to performance.
+- **Kernel and latency:** NMI watchdog off (fewer lockups in fast games), `swappiness` 10 (keeps game memory
+  in RAM), `max_map_count` raised for Proton and DXVK, transparent hugepages in `madvise` mode so they are
+  never compacted mid-frame.
+- **Storage and PCIe:** `none` for NVMe and `mq-deadline` for SATA SSDs/HDDs, AMD GPU DPM on `performance`,
+  PCIe ASPM on `performance` (no link-state latency spikes), NVIDIA persistence mode, and BBR + `fq` for
+  the network stack.
+- **One password prompt** covers a whole batch of kernel and device values (NVIDIA persistence is folded
+  into the same script), through `pkexec` or `sudo`; the desktop’s power daemon may use its own permission
+  prompt. FrameForge
+  writes only under `/sys` and `/proc/sys`, saves every old value first, lists the exact before → after
+  change, and **Undo all** puts the machine back. Settings your kernel does not offer are shown as
+  unavailable — never guessed or faked.
+- **Game Booster** finds the game itself through Steam/Proton/UMU app ids and pushes only background apps
+  (browsers, launchers, sync clients, indexers, encoders) to `SCHED_IDLE`, nice 19 and idle I/O. Voice
+  chat, streaming, music and anti-cheat are never touched; every app’s original CPU priority and
+  scheduling policy come back when the game closes, and its I/O class returns to normal best-effort.
+- **Cleaner** frees thumbnails, the trash, package caches, `/var/tmp` and old journal logs. Shader caches
+  and anything inside a game folder are deliberately kept — deleting them causes stutter.
+- **Smoothness card:** checks whether you are on Wayland, shows the real refresh rate, and gives the exact
+  KWin/GNOME variable-refresh steps plus the `gamemoderun mangohud %command%` launch line. The app itself
+  uses native Wayland, GPU rasterization and zero-copy where the driver supports it.
+- **Real hardware and sensors:** CPU model, cores and threads, GPU and VRAM, RAM, resolution, refresh rate
+  and chassis from the kernel; live CPU/GPU temperature and load from `hwmon` and `drm`.
+- **AI chat on Linux:** if Ollama is installed, FrameForge starts it and downloads models through its API;
+  if it is not, it gives the official install command instead of pretending.
+
+The Windows-only pages (Home, Tweaks, Fix, virus scan and the FPS limiter) are hidden on Linux. The Linux
+page, Game Booster, cleaner, Controller tab and AI chat are the Linux app. The Controller tab reads a real
+pad through the Gamepad API and WebHID. Many Linux desktops have no tray icon, so closing the window quits
+FrameForge by default; “Keep running in the tray when closed” in
+Settings turns that back on.
 
 The AppImage updates itself from this page in the app; a `.deb` install is updated by installing the
 next release’s `.deb`. If an AppImage refuses to start on Ubuntu 24.04 (Chromium’s sandbox is
@@ -70,10 +100,11 @@ restricted there), install the `.deb` instead or start the AppImage with `--no-s
 
 ## ⚠️ Beta
 
-This is an early version. It has been tested in a sample setup but not yet on many real PCs. The Linux
-build runs the app in demo mode and is meant for trying FrameForge, not for tuning a Linux PC.
-If something goes wrong, use **Undo all changes**, or Windows System Restore with the restore point
-"FrameForge - before optimizing". Chris Titus tweaks are undone with his tool's own Undo button
+This is an early version. It has been tested in a sample setup but not yet on thousands of real PCs.
+The Linux tuning is real and every value it changes is saved before it is written, but distributions and
+kernels differ: if a setting is not offered on your machine it is shown as unavailable rather than
+forced. If something goes wrong, use **Undo all changes**, or Windows System Restore with the restore
+point "FrameForge - before optimizing". Chris Titus tweaks are undone with his tool's own Undo button
 (Fix mode → Open Chris Titus tool).
 
 For developers: see [DEVELOPING.md](DEVELOPING.md).

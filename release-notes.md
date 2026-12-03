@@ -1,3 +1,19 @@
+**FrameForge 1.20.0: real Linux gaming tuning**
+
+- **Linux is now a real target, not demo mode.** The new **Linux** page reads your actual machine from `sysfs`, `procfs` and DRM and changes it for gaming — the Windows tuning, scan and overlay pages are hidden there instead of pretending. The 1.19 Linux build was a preview; this one tunes the PC.
+- **What it sets:** `performance` CPU governor and energy-perf bias (Intel and AMD), CPU boost on, the ACPI platform profile and power-profiles-daemon set to performance, NMI watchdog off, `swappiness` 10, `max_map_count` raised for Proton/DXVK, transparent hugepages in `madvise` mode, `none` for NVMe and `mq-deadline` for SATA drives, AMD GPU DPM on `high`, PCIe ASPM on `performance`, NVIDIA persistence mode, and BBR + `fq` for the network stack.
+- **One password prompt per batch** of kernel and device values through `pkexec` or `sudo` — NVIDIA persistence is folded into the same script, and the desktop’s power daemon may use its own permission prompt. FrameForge writes only under `/sys` and `/proc/sys`, saves every old value before writing, lists the exact before → after change, and **Undo all** restores them exactly. A value the kernel or a tool refuses is reported, never counted as success; a setting your kernel does not offer is shown as unavailable instead of guessed.
+- **Real Linux Game Booster.** It finds the game itself through `SteamAppId`, `SteamGameId`, `GAMEID` and `UMU_ID` in the process environment — including Proton and UMU titles — and pushes only background apps (browsers, launchers, sync clients, indexers, encoders) to `SCHED_IDLE`, nice 19 and idle I/O. Voice chat, streaming, music players and anti-cheat are never touched, and every app’s original CPU priority and scheduling policy come back when the game closes (I/O returns to normal best-effort).
+- **Cleaner on Linux** frees thumbnails, the trash, package caches, `/var/tmp` and old journal logs, and deliberately keeps shader caches and anything inside a game folder — deleting shader caches causes stutter.
+- **A Smoothness card** for the things an app cannot change: whether you are on Wayland, your real refresh rate, the exact KWin/GNOME variable-refresh steps, and the `gamemoderun mangohud %command%` Steam launch line. FrameForge itself now uses native Wayland, GPU rasterization and zero-copy where the driver supports them.
+- **Real hardware and sensors on Linux:** CPU model, cores and threads, GPU and VRAM, RAM, resolution, refresh rate and laptop/desktop from the kernel; live CPU/GPU temperature and load from `hwmon` and `drm`.
+- **AI chat on Linux:** an installed Ollama is found, started and used for model downloads through its API. If it is not installed, FrameForge gives the official install command instead of faking an install.
+- **Tests in CI:** a new Ubuntu job runs the Linux engine against a sandboxed `/sys` and `/proc` tree (write whitelist, one-prompt batching, backup/undo, refused writes, game detection, cleaner) and checks that every page element exists and Windows-only pages stay hidden. The packaged AppImage and `.deb` are smoke-tested under Xvfb, including that the window really opens in Linux mode with the Linux page showing.
+- **Downloads:** **FrameForge-Linux-1.20.0-x86_64.AppImage** and **FrameForge-Linux-1.20.0-amd64.deb** are on this release page. The AppImage updates itself in the app; the `.deb` is updated by installing the next release.
+- **Windows is unchanged** in this release.
+
+## Previous release
+
 **FrameForge 1.19.0: FrameForge on Linux**
 
 - FrameForge now ships a Linux build beside the Windows installer: **FrameForge-Linux-1.19.0-x86_64.AppImage** and **FrameForge-Linux-1.19.0-amd64.deb** (Ubuntu/Debian) are on this release page.

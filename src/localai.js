@@ -24,11 +24,24 @@ const LOCAL_MODELS = [
 const base = () => (settings.get().ollamaUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Demo mode (Mac/Linux, or FRAMEFORGE_DEMO=1): pretends to install so the UI can be tried.
+// Demo mode (macOS, or FRAMEFORGE_DEMO=1): pretends to install so the UI can be tried. On Linux Ollama is a
+// real, supported target: FrameForge finds an installed Ollama, starts it and downloads models through its
+// own API. Only the Windows installer is automated; on Linux the official command is handed to the user.
 const demo = { installed: false, models: [] };
+const LINUX = process.platform === 'linux';
+const FAKE = DEMO && !LINUX;
 
 /** Where Ollama lives once installed (per-user install is the default; winget uses it too). */
 function findOllama() {
+  if (LINUX) {
+    for (const exe of ['/usr/local/bin/ollama', '/usr/bin/ollama', '/snap/bin/ollama', path.join(os.homedir(), '.local/bin/ollama')]) {
+      try {
+        fs.accessSync(exe, fs.constants.X_OK);
+        return { exe, tray: null };
+      } catch {}
+    }
+    return null;
+  }
   if (!IS_WIN) return null;
   const la = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   const dirs = [path.join(la, 'Programs', 'Ollama'), path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Ollama')];
@@ -43,7 +56,7 @@ function findOllama() {
 }
 
 async function running() {
-  if (DEMO) return demo.installed;
+  if (FAKE) return demo.installed;
   try {
     const r = await net.fetch(`${base()}/api/version`, { signal: AbortSignal.timeout(2500) });
     return r.ok;
@@ -53,7 +66,7 @@ async function running() {
 }
 
 async function installedModels() {
-  if (DEMO) return demo.models.slice();
+  if (FAKE) return demo.models.slice();
   const r = await net.fetch(`${base()}/api/tags`, { signal: AbortSignal.timeout(5000) });
   if (!r.ok) throw new Error(`Couldn’t read Ollama’s installed models (${r.status}).`);
   const j = await r.json();
@@ -69,7 +82,7 @@ function hasModel(list, id) {
 
 /** Start Ollama in the background if it's installed but not running. */
 async function start() {
-  if (DEMO) return demo.installed;
+  if (FAKE) return demo.installed;
   if (await running()) return true;
   const o = findOllama();
   if (!o) return false;
@@ -89,7 +102,7 @@ async function start() {
 async function status({ start: startIt = true } = {}) {
   const model = settings.get().ollamaModel || 'llama3.1';
   let up = await running();
-  const found = DEMO ? demo.installed : !!findOllama();
+  const found = FAKE ? demo.installed : !!findOllama();
   if (!up && found && startIt) up = await start();
   const models = up ? await installedModels().catch(() => []) : [];
   return { installed: found || up, running: up, model, ready: up && hasModel(models, model), models, catalog: LOCAL_MODELS, busy: !!(installing || removing) };
@@ -97,7 +110,11 @@ async function status({ start: startIt = true } = {}) {
 
 /** Install Ollama itself. */
 async function installApp(progress, signal) {
-  if (DEMO) {
+  if (LINUX) {
+    // No silent curl-to-root on someone's PC: give the official, inspectable command instead.
+    throw new Error('Ollama is not installed. Install it with “curl -fsSL https://ollama.com/install.sh | sh” (or your distribution’s package), then press Install again.');
+  }
+  if (FAKE) {
     for (let i = 1; i <= 10; i++) {
       await sleep(60);
       progress({ stage: 'app', pct: i / 10, text: `Installing Ollama… ${i * 10}%` });
@@ -137,7 +154,7 @@ async function installApp(progress, signal) {
 
 /** Download a model with Ollama, reporting overall progress across all its parts. */
 async function pull(model, progress, signal) {
-  if (DEMO) {
+  if (FAKE) {
     for (let i = 1; i <= 20; i++) {
       if (signal && signal.aborted) throw new Error('Stopped.');
       await sleep(60);
@@ -191,7 +208,7 @@ async function install(model, progress = () => {}) {
   if (installing || removing) return { ok: false, busy: true, message: 'Another model operation is still running.' };
   installing = new AbortController();
   try {
-    if (!(DEMO ? demo.installed : findOllama() || (await running()))) await installApp(progress, installing.signal);
+    if (!(FAKE ? demo.installed : findOllama() || (await running()))) await installApp(progress, installing.signal);
     progress({ stage: 'start', pct: null, text: 'Starting Ollama…' });
     if (!(await start())) throw new Error('Ollama is installed but didn’t start. Restart the PC and press Install again.');
     const have = await installedModels().catch(() => []);
@@ -222,7 +239,7 @@ async function uninstall(model) {
     const have = await installedModels();
     const target = have.find((name) => name === model || name === (model.includes(':') ? model : `${model}:latest`));
     if (!target) return { ok: true, message: 'That AI model is already uninstalled.' };
-    if (DEMO) demo.models = have.filter((name) => name !== target);
+    if (FAKE) demo.models = have.filter((name) => name !== target);
     else {
       const unloaded = await net.fetch(`${base()}/api/generate`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },

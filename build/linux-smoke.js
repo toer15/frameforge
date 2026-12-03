@@ -53,6 +53,13 @@ async function pageInfo(ws) {
             title: document.title,
             version: (document.querySelector('#sideVersion') || {}).textContent || '',
             nav: document.querySelectorAll('.nav-item').length,
+            linux: document.body.classList.contains('linux'),
+            linuxView: (() => { const v = document.querySelector('#view-linux'); return !!v && !v.classList.contains('hidden'); })(),
+            linuxNav: (() => { const v = document.querySelector('.nav-item[data-view="linux"]'); return !!v && getComputedStyle(v).display !== 'none'; })(),
+            windowsHidden: (() => { const v = document.querySelector('#view-home'); return !v || getComputedStyle(v).display === 'none'; })(),
+            tweaks: document.querySelectorAll('#lxTweaks .lx-tweak').length,
+            checks: document.querySelectorAll('#lxChecks .lx-check').length,
+            tools: document.querySelectorAll('#lxTools .lx-tool').length,
             text: (document.body.innerText || '').trim().length
           })`,
         },
@@ -92,7 +99,7 @@ async function main() {
     } catch {
       info = null; // the page is still navigating
     }
-    if (info && info.version.includes(expected) && info.nav >= 8 && info.text > 200) break;
+    if (info && info.version.includes(expected) && info.linux && info.linuxView && info.tweaks >= 5 && info.text > 200) break;
     await sleep(250);
   }
   if (!info) throw new Error('the page never answered');
@@ -101,7 +108,12 @@ async function main() {
   console.log('Linux app window:', JSON.stringify(info));
   if (info.title !== 'FrameForge') throw new Error(`unexpected window title "${info.title}"`);
   if (!info.version.includes(expected)) throw new Error(`sidebar version "${info.version}" does not include ${expected}`);
-  if (info.nav < 8) throw new Error(`sidebar has ${info.nav} entries, expected 8`);
+  if (info.nav < 8) throw new Error(`sidebar has ${info.nav} entries, expected 8 (the Linux page included)`);
+  if (!info.linux) throw new Error('the app did not start in Linux mode');
+  if (!info.linuxView) throw new Error('the Linux page is not the one on screen');
+  if (!info.linuxNav) throw new Error('the Linux entry is missing from the sidebar');
+  if (!info.windowsHidden) throw new Error('a Windows-only page is visible on Linux');
+  if (info.tweaks < 5) throw new Error(`the Linux page listed only ${info.tweaks} tweaks`);
   if (info.text <= 200) throw new Error(`the page is nearly blank (${info.text} characters of text)`);
   console.log('LINUX_SMOKE_OK');
 }

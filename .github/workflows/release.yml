@@ -82,6 +82,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Check the Linux engine on this real Linux machine before packaging it
+        run: node --test tests/linux.test.js tests/renderer-dom.test.js
+
       - name: Build the AppImage and the .deb
         run: npx electron-builder --linux --x64 --publish never
 

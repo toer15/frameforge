@@ -12,6 +12,20 @@ permissions:
   contents: read
 
 jobs:
+  linux:
+    # The Linux engine writes to /sys and /proc/sys, reads /proc/<pid> and talks to power-profiles-daemon.
+    # Its tests build a sandboxed /sys and /proc, so they run on a real Linux machine without touching it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Linux engine, Game Booster, cleaner and the rendered pages
+        run: node --test tests/linux.test.js tests/renderer-dom.test.js
+
   windows:
     runs-on: windows-latest
     steps:

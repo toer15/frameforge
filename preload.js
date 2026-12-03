@@ -123,6 +123,19 @@ contextBridge.exposeInMainWorld('ff', {
     set: (id, on) => ipcRenderer.invoke('tweaks:set', id, on),
     onChanged: on('tweaks:changed'),
   },
+  // Linux: real tuning, real sensors, the Game Booster and the cache cleaner.
+  linux: {
+    state: () => ipcRenderer.invoke('linux:state'),
+    set: (id, on) => ipcRenderer.invoke('linux:set', id, on),
+    auto: (on) => ipcRenderer.invoke('linux:auto', on),
+    boost: (on) => ipcRenderer.invoke('linux:boost', on),
+    check: (id) => ipcRenderer.invoke('linux:check', id),
+    caches: () => ipcRenderer.invoke('linux:caches'),
+    clean: (ids) => ipcRenderer.invoke('linux:clean', ids),
+    copy: (text) => ipcRenderer.invoke('linux:copy', text),
+    refresh: () => ipcRenderer.invoke('linux:refresh'),
+    onState: on('linux:state'),
+  },
   onGoto: on('goto'),
   onPresetChanged: on('preset:changed'),
   win: {

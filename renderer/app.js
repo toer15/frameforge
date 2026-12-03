@@ -39,6 +39,7 @@ $$('.nav-item').forEach((b) =>
     if (b.dataset.view === 'limiter') refreshLimiter();
     if (b.dataset.view === 'scan') refreshScan(true);
     if (b.dataset.view === 'clean') refreshClean(true);
+    if (b.dataset.view === 'linux' && typeof refreshLinux === 'function') refreshLinux();
   })
 );
 $('#wMin').onclick = () => ff.win.min();
@@ -50,6 +51,7 @@ const lever = $('#lever');
 
 function renderAuto(on, active) {
   const live = CHANGES.filter((e) => e.undoable).length;
+  const goal = INFO && INFO.linux ? 'maximum Linux gaming' : presetName();
   lever.setAttribute('aria-checked', on ? 'true' : 'false');
   $('#forge').classList.toggle('on', on);
   const st = $('#sideStatus');
@@ -60,10 +62,10 @@ function renderAuto(on, active) {
   $('#autoCard').classList.toggle('busy', busy);
   if (busy) return;
   $('#autoCardText').textContent = on
-    ? `On — ${presetName()}. ${live} change${live === 1 ? '' : 's'} active. Change the goal on the Home tab.`
-    : `Off. Turn it on and FrameForge tunes your whole PC for ${presetName()}.`;
+    ? `On — ${goal}. ${live} change${live === 1 ? '' : 's'} active.`
+    : `Off. Turn it on and FrameForge tunes this PC for ${goal}.`;
   $('#forgeStatus').textContent = on
-    ? `On. ${presetName()} — ${live} change${live === 1 ? '' : 's'} active on ${RIG ? RIG.gpu.name : 'your PC'}.`
+    ? `On. ${goal} — ${live} change${live === 1 ? '' : 's'} active on ${RIG ? RIG.gpu.name : 'your PC'}.`
     : live
       ? `Off. ${live} change${live === 1 ? '' : 's'} from FrameForge ${live === 1 ? 'is' : 'are'} still active — see “What FrameForge changed”.`
       : 'Off. Pick your goal below, then flip the switch.';
@@ -198,6 +200,19 @@ ff.onDone(async (d) => {
   lever.setAttribute('aria-label', 'Automatic PC Best Gaming Performance Assistance');
   S = await ff.settings();
   renderAuto(d.on, d.active);
+  if (INFO && INFO.linux) {
+    if (!d.busy) $('.nav-item[data-view="linux"]')?.click();
+    await refreshLinux();
+    await refreshChanges();
+    renderSettings();
+    if (!d.quiet) {
+      if (d.kept) toast('Auto Mode is off. Your changes are still active — they’re listed on the Linux page.', 6000);
+      else if (d.ok === false) toast(d.message || 'Some Linux values could not be applied. The Linux page shows what happened, and Undo all is there.', 9000);
+      else if (d.on) toast('Auto Mode is on. This PC is tuned for maximum Linux gaming.', 6000);
+      else toast('Every Linux value FrameForge changed is back how it was.', 6000);
+    }
+    return;
+  }
   renderPresets();
   if (!$('#view-tweaks').classList.contains('hidden')) refreshTweaks();
   $('#restartBtn').classList.toggle('hidden', !d.needsReboot);
@@ -406,6 +421,10 @@ function showFps(s) {
 ff.onFps(showFps);
 ff.onStats((s) => {
   lastStats = s;
+  renderLinuxStats(s);
+  // The Home page's temperature/FPS widgets are Windows-only; on Linux the Linux page is the one drawing
+  // the same numbers. Returning here keeps the hidden page from costing a repaint every second.
+  if (INFO && INFO.linux) return;
   if ($('#view-limiter') && !$('#view-limiter').classList.contains('hidden')) drawOverlayPreview(true);
   showFps(s);
   const showT = s.tempEnabled;
@@ -467,7 +486,11 @@ $('#planList').addEventListener('click', async (e) => {
   const go = e.target.closest('[data-plangoto]');
   if (go) $(`.nav-item[data-view="${go.dataset.plangoto}"]`).click();
 });
-if (ff.onBoost) ff.onBoost((b) => showBooster(b));
+if (ff.onBoost)
+  ff.onBoost((b) => {
+    if (INFO && INFO.linux) showLinuxBooster(b);
+    else showBooster(b);
+  });
 $('#boosterSwitch').addEventListener('change', async (e) => {
   const on = e.target.checked;
   boosterHold = Date.now() + 4000;
@@ -784,6 +807,7 @@ function when(ts) {
 }
 function renderChanges(c) {
   CHANGES = c.entries || [];
+  if (INFO && INFO.linux) return renderLinuxChanges();
   $('#restartNotice').classList.toggle('hidden', !c.restartedNotice);
   $('#changesEmpty').classList.toggle('hidden', CHANGES.length > 0);
   const live = CHANGES.filter((e) => e.undoable).length;
@@ -975,6 +999,7 @@ function showView(name) {
   if (name === 'limiter') refreshLimiter();
   if (name === 'scan') refreshScan(true);
   if (name === 'clean') refreshClean(true);
+  if (name === 'linux' && typeof refreshLinux === 'function') refreshLinux();
 }
 
 // Problems that were in the list and then disappeared = fixed (by Fix everything, a button, Auto Mode or the AI).
@@ -1476,7 +1501,9 @@ async function refreshAi() {
     const m = localInfo(AI.ollamaModel);
     $('#localSetupTitle').textContent = LOCAL && !LOCAL.installed ? `${m.name} needs the free Ollama app` : `${m.name} isn’t downloaded yet`;
     $('#localSetupText').innerHTML = LOCAL && !LOCAL.installed
-      ? `Press <b>${esc(installLabel())}</b> at the top right. FrameForge installs Ollama from Microsoft’s verified app store, starts it, and downloads the model${m.size ? ` (${esc(m.size)})` : ''} — nothing else to do.`
+      ? INFO && INFO.linux
+        ? `Ollama isn’t installed. Press <b>${esc(installLabel())}</b> at the top right and FrameForge shows the official install command to run once — then press Install again to download the model${m.size ? ` (${esc(m.size)})` : ''}.`
+        : `Press <b>${esc(installLabel())}</b> at the top right. FrameForge installs Ollama from Microsoft’s verified app store, starts it, and downloads the model${m.size ? ` (${esc(m.size)})` : ''} — nothing else to do.`
       : `Press <b>${esc(installLabel())}</b> at the top right and FrameForge downloads it with Ollama${m.size ? ` (${esc(m.size)})` : ''}. Every part is checked against its fingerprint.`;
   }
   $('#aiInstallBtn').textContent = installLabel();
@@ -1861,6 +1888,386 @@ $('#limiterInstallBtn').onclick = async () => {
   }
 };
 
+/* ---------- Linux ---------- */
+let LX = null; // the last state the Linux engine reported
+let LXC = null; // the last cache scan
+let lxBusy = false;
+let LXSMOOTH = []; // copy buttons on the Smoothness card, by index
+
+const lxSize = (bytes) => {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
+  if (n >= 1024 ** 2) return `${Math.max(1, Math.round(n / 1024 ** 2))} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+};
+
+function renderLinuxRig(rig) {
+  if (!rig) return;
+  const g = rig.gpu || {};
+  const rows = [
+    ['Graphics', `${esc(g.name || 'Unknown')}${vendorChip(g.vendor)}<small>${[g.vramGB ? g.vramGB + ' GB VRAM' : '', g.driver ? 'Driver ' + esc(g.driver) : ''].filter(Boolean).join(' · ')}</small>`],
+    ['Processor', `${esc((rig.cpu && rig.cpu.name) || 'Unknown')}${vendorChip(rig.cpu && rig.cpu.vendor)}<small>${[rig.cpu && rig.cpu.cores ? rig.cpu.cores + ' cores' : '', rig.cpu && rig.cpu.threads ? rig.cpu.threads + ' threads' : '', rig.cpu && rig.cpu.baseGHz ? rig.cpu.baseGHz + ' GHz' : ''].filter(Boolean).join(' · ')}</small>`],
+    ['Memory', `${rig.ramGB} GB<small>${rig.ram && rig.ram.type ? esc(rig.ram.type) : 'System memory'}</small>`],
+    ['Display', `${esc((rig.display && rig.display.resolution) || 'Unknown')}<small>${rig.display && rig.display.refreshHz ? rig.display.refreshHz + ' Hz' : 'refresh rate unknown'}</small>`],
+    ['System', `${esc(rig.os || 'Linux')}<small>${rig.laptop ? 'Laptop' : 'Desktop'}</small>`],
+  ];
+  $('#lxRigList').innerHTML = rows.map(([k, v]) => `<div class="rig-row"><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  RIG = rig;
+}
+
+function renderLinuxTweaks(L) {
+  const items = L.tweaks || [];
+  $('#lxTweakCount').textContent = `${items.filter((t) => t.on).length} of ${items.filter((t) => t.available).length} available on`;
+  const row = (t) => {
+    const risk = t.risk === 'caution' ? '<span class="tag no">Runs hotter</span>' : '';
+    const missing = t.available ? '' : '<span class="tag">Not on this PC</span>';
+    const current = t.available
+      ? `${t.on ? (t.byFrameForge ? 'On — set by FrameForge' : 'On — already set on this PC') : 'Off — now'}: ${esc(String(t.value || '').replace(/,/g, ' · ') || 'unknown')}`
+      : 'This kernel does not offer this setting here.';
+    const rows = (t.rows || []).map((r) => `<li><code>${esc(r.label || r.path)}: ${esc(r.current)} → ${esc(r.value)}</code></li>`).join('');
+    return `<div class="lx-tweak ${t.available && !t.on ? 'off-row' : ''}" data-lxrow="${t.id}">
+      <div class="set-text">
+        <h3>${esc(t.name)}${risk}${missing}</h3>
+        <p>${esc(t.desc)}</p>
+        <div class="lx-current ${t.on ? '' : 'off'}">${current}</div>
+        <details><summary>Exactly what it changes</summary><ul class="ch-exact">${(t.what || []).map((w) => `<li><code>${esc(w)}</code></li>`).join('')}${rows}</ul></details>
+      </div>
+      <label class="switch"><input type="checkbox" data-lxset="${t.id}" ${t.on ? 'checked' : ''} ${!t.available || lxBusy ? 'disabled' : ''} aria-label="${esc(t.name)}" /><span></span></label>
+    </div>`;
+  };
+  $('#lxTweaks').innerHTML = (L.categories || [])
+    .map((c) => {
+      const list = items.filter((t) => t.cat === c.id);
+      if (!list.length) return '';
+      return `<section class="tw-cat"><div class="tw-cat-head"><div><h2>${esc(c.name)}</h2><p>${esc(c.blurb)}</p></div></div>${list.map(row).join('')}</section>`;
+    })
+    .join('');
+}
+
+function renderLinuxChecks(L) {
+  const checks = L.checks || [];
+  $('#lxChecks').innerHTML = checks
+    .map((c, i) => `<div class="lx-check ${c.done ? 'done' : ''}">
+      <div class="set-text">
+        <h3>${esc(c.title)}</h3>
+        <p>${esc(c.body)}</p>
+        ${(c.details || []).length ? `<details><summary>Exactly what it changes</summary><ul class="ch-exact">${c.details.map((d) => `<li><code>${esc(d)}</code></li>`).join('')}</ul></details>` : ''}
+      </div>
+      ${c.fix ? `<button class="primary small" data-lxfix="${esc(c.id)}">${esc(c.action || 'Fix it')}</button>` : c.copy ? `<button class="ghost small" data-lxcopyidx="${i}">${esc(c.action || 'Copy command')}</button>` : ''}
+    </div>`)
+    .join('');
+}
+
+function renderLinuxTools(L) {
+  const tools = L.tools || [];
+  $('#lxTools').innerHTML = tools.length
+    ? tools
+        .map((t, i) => `<div class="lx-tool"><span class="t-name">${esc(t.name)}<small>${esc(t.what)}</small></span>${t.installed ? '<span class="ok">Installed</span>' : `<code>${esc(t.install)}</code><button class="ghost small" data-lxtoolidx="${i}">Copy</button>`}</div>`)
+        .join('')
+    : '<p class="muted">No gaming tools were found on PATH. Install Steam, GameMode or MangoHud and press Refresh.</p>';
+}
+
+function renderLinuxSmooth(L) {
+  const s = L.session || {};
+  const desktop = String(s.desktop || '').toLowerCase();
+  const hz = L.rig && L.rig.display && L.rig.display.refreshHz;
+  const plan = [];
+  if (s.wayland) {
+    plan.push({ title: 'Native Wayland session', body: 'FrameForge runs on Wayland here: per-monitor refresh rates, no tearing and no XWayland copy of the desktop. X11-only games still go through XWayland, but everything around them is smooth.' });
+  } else {
+    plan.push({ title: 'An X11 session is running', body: 'A Wayland session usually gives tear-free fullscreen and variable refresh with fewer dropped frames. At the login screen choose the “Wayland” session, then switch this PC back on here.' });
+  }
+  if (hz && hz < 100) {
+    plan.push({ title: `Your display is running at ${hz} Hz`, body: 'Set the highest refresh rate your monitor supports in the display settings. On most PCs it is the single biggest smoothness gain there is.' });
+  } else if (hz) {
+    plan.push({ title: `Your display is running at ${hz} Hz`, body: 'Good — a high refresh rate is already active. Turn on variable refresh (Adaptive Sync / FreeSync / G-Sync) in both the monitor and the desktop so the display shows each frame exactly once.' });
+  } else {
+    plan.push({ title: 'Refresh rate unknown', body: 'FrameForge could not read the current display mode. On Wayland, wlr-randr or the desktop’s own display settings shows it.' });
+  }
+  if (/kde|plasma/.test(desktop)) {
+    plan.push({ title: 'KWin', body: 'System Settings → Display & Monitor → Adaptive Sync = Automatic. Keep “Allow applications to block compositing” on so a fullscreen game drives the display directly.' });
+  } else if (/gnome|ubuntu|unity/.test(desktop)) {
+    plan.push({
+      title: 'GNOME',
+      body: 'Variable refresh sits behind an experimental switch. Copy the command, run it, then log out and back in — a VRR-capable monitor is then driven at its own rate.',
+      copy: `gsettings set org.gnome.mutter experimental-features "['variable-refresh-rate']"`,
+    });
+  } else {
+    plan.push({ title: 'Variable refresh', body: 'Turn on adaptive sync / variable refresh in both the monitor and the desktop’s display settings, and let fullscreen games bypass the compositor.' });
+  }
+  plan.push({ title: 'The launch line that makes Steam games feel native', body: 'Put this in a game’s Steam → Properties → Launch Options once GameMode and MangoHud are installed. GameMode adds its own priority layer; MangoHud shows the frame time on screen.', copy: 'gamemoderun mangohud %command%' });
+  plan.push({ title: 'Shader caches stay', body: 'FrameForge never deletes Mesa, NVIDIA or Proton shader caches. They are what keeps the first minutes of a level smooth — the Cleaner deliberately leaves them alone.' });
+  LXSMOOTH = plan;
+  $('#lxSmooth').innerHTML = plan
+    .map((p, i) => `<li><div><b>${esc(p.title)}</b><span>${esc(p.body)}</span></div>${p.copy ? `<button class="ghost small" data-lxsmoothidx="${i}">Copy</button>` : ''}</li>`)
+    .join('');
+}
+
+function renderLinuxCaches() {
+  const el = $('#lxCaches');
+  if (!LXC) {
+    el.innerHTML = '<p class="muted">Press Scan to see what can be freed. Shader caches and game files are never included.</p>';
+    return;
+  }
+  const total = LXC.items.reduce((sum, c) => sum + (c.bytes || 0), 0);
+  el.innerHTML = LXC.items
+    .map((c) => `<label class="lx-cache"><input type="checkbox" data-lxcache="${esc(c.id)}" ${c.present ? '' : 'disabled'} />
+      <span class="set-text"><b>${esc(c.name)}</b><small class="muted">${esc(c.where)}${c.root ? ' · needs administrator rights' : ''}</small></span>
+      <span class="num">${c.command ? 'old logs' : c.present ? lxSize(c.bytes) : 'empty'}</span></label>`)
+    .join('') + `<p class="muted">${lxSize(total)} can be freed from here. Nothing else is ever touched.</p>`;
+  $('#lxCleanCaches').disabled = !LXC.items.some((c) => c.present);
+}
+
+const lxChanges = () => CHANGES.filter((e) => e.linux);
+
+function renderLinuxChanges() {
+  const list = lxChanges();
+  $('#lxChangesEmpty').classList.toggle('hidden', list.length > 0);
+  $('#lxUndoAll').classList.toggle('hidden', !list.some((e) => e.undoable));
+  $('#lxChanges').innerHTML = list
+    .map((e) => `<li class="${e.undoable ? '' : 'oneshot'}">
+      <div class="ch-top"><b>${esc(e.name)}</b><span class="ch-meta">${when(e.at)}</span>${e.undoable ? '<span class="ch-state active">Still active</span>' : '<span class="ch-state once">Done once</span>'}</div>
+      <p>${esc(e.summary)}</p>
+      ${e.details && e.details.length ? `<details><summary>Exact changes (${e.details.length})</summary><ul class="ch-exact">${e.details.map((d) => `<li><code>${esc(d)}</code></li>`).join('')}</ul></details>` : ''}
+    </li>`)
+    .join('');
+}
+
+function showLinuxBooster(b) {
+  if (!b || !$('#lxBoosterSwitch')) return;
+  const sw = $('#lxBoosterSwitch');
+  if (Date.now() > boosterHold && sw.checked !== !!b.enabled) sw.checked = !!b.enabled;
+  const on = sw.checked;
+  cls('#lxBooster', `booster${on ? ' on' : ''}${on && b.active ? ' live' : ''}`);
+  let msg;
+  if (!on) msg = 'Off. Turn it on and the game you play keeps the CPU.';
+  else if (!b.active) msg = 'Ready. It checks for a game every few seconds and only changes priorities once one runs.';
+  else msg = `Boosting ${b.game}: ${b.slowed || 0} background app${b.slowed === 1 ? '' : 's'} moved to the idle class. Its normal priority comes back when the game closes.`;
+  txt('#lxBoosterState', msg);
+  txt('#lxBoostLine', on ? (b.active ? 'Boosting ' + b.game : 'Ready') : 'Off');
+}
+
+function renderLinuxStats(s) {
+  if (!INFO || !INFO.linux || !$('#lxTelemetry')) return;
+  txt('#lxCpuT', s.cpuTemp);
+  txt('#lxGpuT', s.gpuTemp);
+  cls('#lxCpuT', s.cpuTemp != null ? tempClass(s.cpuTemp) : '');
+  cls('#lxGpuT', s.gpuTemp != null ? tempClass(s.gpuTemp) : '');
+  fill('#lxCpuBar', s.cpuTemp);
+  fill('#lxGpuBar', s.gpuTemp);
+  fill('#lxCpuLBar', s.cpuLoad);
+  fill('#lxGpuLBar', s.gpuLoad);
+  txt('#lxCpuL', s.cpuLoad != null ? s.cpuLoad + '%' : null);
+  txt('#lxGpuL', s.gpuLoad != null ? s.gpuLoad + '%' : null);
+  txt('#lxRam', s.ramTotal ? `${s.ramUsed} / ${s.ramTotal} GB` : null);
+  fill('#lxRamBar', s.ramTotal ? (s.ramUsed / s.ramTotal) * 100 : 0);
+  const src = s.sources || {};
+  txt('#lxCpuSrc', src.cpuTemp ? `From ${src.cpuTemp}` : 'No CPU temperature sensor');
+  txt('#lxGpuSrc', src.gpuTemp ? `From ${src.gpuTemp}` : 'No GPU temperature sensor');
+  if (s.boost) {
+    showLinuxBooster(s.boost);
+    txt('#lxBoostLine', s.boost.active ? `Boosting ${s.boost.game}` : s.boost.enabled ? 'Ready' : 'Off');
+  }
+}
+
+function renderLinuxState(L) {
+  if (!L) return;
+  LX = L;
+  INFO.active = L.active;
+  $('#lxActive').textContent = String(L.active);
+  const rights = L.rights;
+  const state = $('#lxState');
+  if (rights === 'none') {
+    state.textContent = 'Read-only: no administrator prompt is available. Install polkit (pkexec) or start FrameForge with sudo, then press Refresh.';
+  } else if (L.active) {
+    state.textContent = `${L.active} of ${L.available} available tweaks are on. ${L.auto ? 'Auto Mode is on.' : 'Auto Mode is off — the changes stay until you undo them.'}`;
+  } else {
+    state.textContent = 'Nothing changed yet. “Optimize for gaming” turns on every recommended tweak in one go.';
+  }
+  const rightsLine = { root: 'Running with administrator rights.', pkexec: 'Ready — one password prompt applies everything.', sudo: 'Ready — passwordless sudo is set up.', none: 'No way to get administrator rights was found.' }[rights] || '';
+  if (rightsLine) state.textContent += ` ${rightsLine}`;
+  renderLinuxRig(L.rig);
+  renderLinuxTweaks(L);
+  renderLinuxChecks(L);
+  renderLinuxTools(L);
+  renderLinuxSmooth(L);
+  const s = L.session || {};
+  const sessionBits = [s.distro, s.desktop, s.wayland ? 'Wayland' : 'X11', s.kernel ? `Linux ${s.kernel}` : ''].filter(Boolean);
+  $('#lxSession').textContent = [...new Set(sessionBits)].join(' · ');
+  renderLinuxChanges();
+}
+
+async function refreshLinux() {
+  if (!INFO || !INFO.linux) return null;
+  const L = await ff.linux.state();
+  if (L) renderLinuxState(L);
+  return L;
+}
+
+function lxStep(e) {
+  const log = $('#lxLog');
+  if (!log || !e) return;
+  const line = document.createElement('div');
+  line.className = e.status === 'done' ? 'ok' : e.status === 'warn' || e.status === 'error' ? 'warn' : '';
+  line.textContent = `${e.name || ''}${e.message ? ` — ${e.message}` : ''}`;
+  log.append(line);
+  while (log.children.length > 6) log.firstElementChild.remove();
+  log.scrollTop = log.scrollHeight;
+}
+
+function lxShowScript(script) {
+  const log = $('#lxLog');
+  if (!log || !script) return;
+  const box = document.createElement('details');
+  box.className = 'lx-script';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Show the commands (copy and run them in a terminal)';
+  const pre = document.createElement('pre');
+  pre.textContent = script;
+  const copy = document.createElement('button');
+  copy.className = 'ghost small';
+  copy.textContent = 'Copy commands';
+  copy.onclick = () => ff.linux.copy(script).then(() => toast('Commands copied — paste them in a terminal.'));
+  box.append(summary, pre, copy);
+  log.append(box);
+  log.scrollTop = log.scrollHeight;
+}
+
+function lxAskUndo() {
+  const n = lxChanges().filter((e) => e.undoable).length;
+  if (!n) return void ff.linux.auto(false);
+  $('#offTitle').textContent = 'Undo all Linux changes?';
+  $('#offText').textContent = `This puts all ${n} value${n === 1 ? '' : 's'} FrameForge changed back exactly as ${n === 1 ? 'it was' : 'they were'}. One password prompt covers all of them.`;
+  $('#offKeep').classList.add('hidden');
+  $('#offModal').classList.remove('hidden');
+}
+
+async function lxRunAuto(on) {
+  if (lxBusy) return;
+  lxBusy = true;
+  if ($('#lxLog')) $('#lxLog').innerHTML = '';
+  const opt = $('#lxOptimize');
+  const undo = $('#lxUndo');
+  if (opt) opt.disabled = true;
+  if (undo) undo.disabled = true;
+  lxStep({ name: on ? 'Asking for permission…' : 'Putting everything back…', status: 'running', message: '' });
+  try {
+    const r = await ff.linux.auto(on);
+    if (r && r.ok) lxStep({ name: on ? 'Optimized' : 'Undone', status: 'done', message: r.message });
+    else lxStep({ name: 'Could not finish', status: 'warn', message: (r && r.message) || 'Unknown error.' });
+    if (r && r.script) lxShowScript(r.script);
+    if (r && r.message) toast(r.message, 7000);
+  } catch (e) {
+    lxStep({ name: 'Could not finish', status: 'warn', message: String(e.message || e) });
+  } finally {
+    lxBusy = false;
+    if (opt) opt.disabled = false;
+    if (undo) undo.disabled = false;
+    await refreshLinux();
+    await refreshChanges();
+    renderSettings();
+  }
+}
+
+async function lxSet(id, on) {
+  if (lxBusy) return;
+  const t = LX && LX.tweaks.find((x) => x.id === id);
+  lxBusy = true;
+  lxStep({ name: t ? t.name : 'Tweak', status: 'running', message: on ? 'Asking for permission…' : 'Putting the old value back…' });
+  try {
+    const r = await ff.linux.set(id, on);
+    if (r && r.state) renderLinuxState(r.state);
+    if (r && r.script) lxShowScript(r.script);
+    if (!r || !r.ok) {
+      lxStep({ name: t ? t.name : 'Tweak', status: 'warn', message: (r && r.message) || 'That change did not go through.' });
+      toast((r && r.message) || 'That change did not go through.', 9000);
+    } else {
+      lxStep({ name: t ? t.name : 'Tweak', status: 'done', message: on ? 'On.' : 'Back how it was.' });
+      toast(`${t ? t.name : 'Tweak'} ${on ? 'is on.' : 'is back how it was.'}`, 4000);
+    }
+  } finally {
+    lxBusy = false;
+    if (LX) renderLinuxTweaks(LX);
+    await refreshChanges();
+  }
+}
+
+async function lxRunCheck(id) {
+  if (lxBusy) return;
+  lxBusy = true;
+  try {
+    const r = await ff.linux.check(id);
+    if (r && r.state) renderLinuxState(r.state);
+    if (r && r.script) lxShowScript(r.script);
+    toast((r && r.message) || (r && r.ok ? 'Fixed.' : 'Could not fix that.'), r && r.ok ? 5000 : 9000);
+  } finally {
+    lxBusy = false;
+    await refreshLinux();
+    await refreshChanges();
+  }
+}
+
+async function lxScanCaches() {
+  if (!INFO || !INFO.linux) return;
+  $('#lxCaches').innerHTML = '<p class="muted">Measuring caches…</p>';
+  LXC = await ff.linux.caches();
+  renderLinuxCaches();
+}
+
+async function lxCleanCaches() {
+  const ids = $$('#lxCaches [data-lxcache]:checked').map((i) => i.dataset.lxcache);
+  if (!ids.length) return void toast('Tick what you want to clean first.');
+  if (!confirm(`Free the space used by ${ids.length} cache group${ids.length === 1 ? '' : 's'}? Game files and shader caches are never touched.`)) return;
+  $('#lxCleanCaches').disabled = true;
+  const r = await ff.linux.clean(ids);
+  toast((r && r.message) || 'Cleaned.', 6000);
+  await lxScanCaches();
+}
+
+function initLinuxPage() {
+  $('#lxOptimize').onclick = () => lxRunAuto(true);
+  $('#lxUndo').onclick = lxAskUndo;
+  $('#lxUndoAll').onclick = lxAskUndo;
+  $('#lxRefresh').onclick = () => refreshLinux();
+  $('#lxRescan').onclick = async () => {
+    $('#lxRigList').innerHTML = '<div class="skeleton">Scanning this PC…</div>';
+    const r = await ff.scan();
+    if (r) renderLinuxRig(r);
+    await refreshLinux();
+  };
+  $('#lxBoosterSwitch').addEventListener('change', async (e) => {
+    boosterHold = Date.now() + 2500;
+    const r = await ff.linux.boost(e.target.checked);
+    showLinuxBooster({ ...r, enabled: e.target.checked });
+    toast(e.target.checked ? 'Game Booster is on — it costs nothing until a game runs.' : 'Game Booster is off. Everything it moved is back to normal.');
+  });
+  $('#lxScanCaches').onclick = () => lxScanCaches();
+  $('#lxCleanCaches').onclick = () => lxCleanCaches();
+  $('#lxShowCaches').onclick = () => $('#lxCachePanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  document.addEventListener('change', (e) => {
+    const sw = e.target.closest('[data-lxset]');
+    if (sw) lxSet(sw.dataset.lxset, sw.checked);
+  });
+  $('#view-linux').addEventListener('click', (e) => {
+    const fix = e.target.closest('[data-lxfix]');
+    if (fix) return void lxRunCheck(fix.dataset.lxfix);
+    const copy = e.target.closest('[data-lxcopyidx]');
+    if (copy && LX) return void ff.linux.copy(LX.checks[Number(copy.dataset.lxcopyidx)].copy).then(() => toast('Command copied — paste it in a terminal.'));
+    const tool = e.target.closest('[data-lxtoolidx]');
+    if (tool && LX) return void ff.linux.copy(LX.tools[Number(tool.dataset.lxtoolidx)].install).then(() => toast('Install command copied.'));
+    const smooth = e.target.closest('[data-lxsmoothidx]');
+    if (smooth) return void ff.linux.copy(LXSMOOTH[Number(smooth.dataset.lxsmoothidx)].copy).then(() => toast('Copied — paste it where it belongs.'));
+  });
+  ff.linux.onState((L) => renderLinuxState(L));
+  ff.onStep((s) => lxStep(s));
+  $('#lxGameNamesSave').onclick = async () => {
+    const names = $('#lxGameNames').value.split(',').map((s) => s.trim().toLowerCase().replace(/\.exe$/, '')).filter(Boolean).slice(0, 40);
+    S = await ff.setSettings({ linuxGameNames: names });
+    toast(names.length ? `FrameForge will treat ${names.length} extra process${names.length === 1 ? '' : 'es'} as games.` : 'Extra game names cleared.');
+  };
+}
+
 /* ---------- Settings ---------- */
 function renderSettings() {
   if (!S) return;
@@ -1883,6 +2290,10 @@ function renderSettings() {
     </div>`;
   }).join('');
   $('#resetProfileBtn').classList.toggle('hidden', !S.tweaksCustomized);
+  if (INFO && INFO.linux) {
+    if ($('#lxGameNames') && document.activeElement !== $('#lxGameNames')) $('#lxGameNames').value = (S.linuxGameNames || []).join(', ');
+    return; // the Windows tool rows and overlay studio do not exist on Linux
+  }
   renderTools();
   renderOverlayStudio();
 }
@@ -3178,27 +3589,39 @@ ff.clean.onProgress((p) => {
 /* ---------- Boot ---------- */
 (async () => {
   INFO = await ff.info();
+  const LINUX = !!(INFO && INFO.linux);
+  if (LINUX) document.body.classList.add('linux');
   S = await ff.settings();
   TWEAKS = await ff.tweaks();
   PRESETS = await ff.presets();
   await refreshAi();
   await loadChatHistory();
-  await refreshFix();
-  setInterval(() => {
-    if (document.hasFocus()) refreshFix();
-  }, 15000); // the Fix view is not visible while a game or another app has focus
-  window.addEventListener('focus', () => refreshFix().catch(() => {}));
-  refreshScan().catch(() => {});
-  refreshAnim().catch(() => {});
+  if (LINUX) {
+    initLinuxPage();
+    showView('linux');
+    await refreshLinux();
+    lxScanCaches(); // fill the space card without making the user press Scan first
+  } else {
+    await refreshFix();
+    setInterval(() => {
+      if (document.hasFocus()) refreshFix();
+    }, 15000); // the Fix view is not visible while a game or another app has focus
+    window.addEventListener('focus', () => refreshFix().catch(() => {}));
+    refreshScan().catch(() => {});
+    refreshAnim().catch(() => {});
+  }
   slide = Math.max(0, PRESETS.findIndex((p) => p.id === S.preset));
   renderPresets();
   await refreshChanges();
-  $('#sideVersion').textContent = `v${INFO.version}${INFO.demo ? ' · demo' : ''}`;
+  $('#sideVersion').textContent = `v${INFO.version}${INFO.demo ? ' · demo' : LINUX ? ' · Linux' : ''}`;
   $('#verLine').textContent = `FrameForge ${INFO.version}`;
-  $('#adminBadge').classList.toggle('hidden', INFO.admin);
+  $('#adminBadge').classList.toggle('hidden', INFO.admin || LINUX);
   const r = await ff.rig();
-  if (r) renderRig(r);
-  await refreshProfile();
+  if (r) {
+    if (LINUX) renderLinuxRig(r);
+    else renderRig(r);
+  }
+  if (!LINUX) await refreshProfile();
   renderSettings();
   renderAuto(S.autoMode, INFO.active);
   const u = await ff.updateState();

@@ -9,7 +9,9 @@ The owner wants the release shipped, not just the code. After any change that sh
    `npm version <x.y.z> --no-git-tag-version`
 2. Put what's new at the **top** of `release-notes.md`, above `## Previous release`. Keep the old entries.
 3. Run the checks that cover the change: `node --check` on edited JS, plus the relevant
-   `node --test tests/<name>.test.js` files (the whole non-UI suite is a good default).
+   `node --test tests/<name>.test.js` files (the whole non-UI suite is a good default). For anything on
+   the Linux side also run `node --test tests/linux.test.js tests/renderer-dom.test.js`; those tests build
+   a sandboxed `/sys` and `/proc` and never touch the machine they run on.
 4. Commit everything and `git push origin main`.
 5. The `Release` GitHub Actions workflow builds the NSIS installer on `windows-latest` and the AppImage
    and `.deb` on `ubuntu-latest`, then publishes them to one GitHub release. It only runs when
@@ -25,6 +27,13 @@ Never leave a shipped change committed but unreleased.
 ## Tests
 
 - Versions that matter for the release: the workflow runs the Game Booster, Fix Mode, sensor, overlay and
-  gamewatch tests on a real Windows runner before building.
+  gamewatch tests on a real Windows runner before building, and `tests/linux.test.js` plus
+  `tests/renderer-dom.test.js` on a real Ubuntu runner.
+- Linux: the engine (`src/linux.js`) is tested against a temporary `/sys` and `/proc` tree with a real
+  `/bin/sh`, so the write whitelist, one-prompt batching, backup/undo, refused-write reporting, game
+  detection and the cache cleaner are all exercised without changing the host. `tests/renderer-dom.test.js`
+  checks that every element the UI reaches for exists and that Windows-only pages stay hidden on Linux.
+- The packaged Linux app is smoke-tested under Xvfb: `build/linux-smoke.js` asks the real window whether
+  it is in Linux mode, showing the Linux page with the Windows pages hidden.
 - Demo mode: `FRAMEFORGE_DEMO=1 npm start`; it needs the Electron binary from `npm ci` (do not use
   `--ignore-scripts` for a build).

@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>FrameForge — automatic gaming performance for Windows</title>
-<meta name="description" content="FrameForge tunes Windows 10 and 11 for gaming: pick a goal, flip Auto Mode on, and it applies only the tweaks your PC can take. Free download." />
+<title>FrameForge — automatic gaming performance for Windows and Linux</title>
+<meta name="description" content="FrameForge tunes Windows 10/11 and Linux for gaming: pick a goal, flip Auto Mode on, and it applies only the tweaks your PC can take. Real Linux kernel tuning, Game Booster, cleaner and controller tools. Free download." />
 <meta name="theme-color" content="#0a0f1c" />
 <meta property="og:type" content="website" />
-<meta property="og:title" content="FrameForge — automatic gaming performance for Windows" />
-<meta property="og:description" content="Pick a goal, flip Auto Mode on. FrameForge scans your PC and applies only the tweaks that fit your hardware — every change undoable." />
+<meta property="og:title" content="FrameForge — automatic gaming performance for Windows and Linux" />
+<meta property="og:description" content="Pick a goal, flip Auto Mode on. FrameForge scans your PC and applies only the tweaks that fit your hardware — every change undoable. Real Linux tuning too." />
 <meta property="og:image" content="images/running.png" />
 <link rel="icon" href="icon.png" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -31,6 +31,7 @@
 
     <nav class="nav" id="nav" aria-label="Main">
       <a href="#goals">Goals</a>
+      <a href="#linux">Linux</a>
       <a href="#features">Features</a>
       <a href="#screens">Screens</a>
       <a href="#install">Install</a>
@@ -50,13 +51,15 @@
   <section class="hero">
     <div class="wrap hero-grid">
       <div class="hero-copy reveal">
-        <p class="badge"><span class="dot"></span> v1.12.3 &middot; Windows 10 &amp; 11 &middot; AMD &middot; NVIDIA &middot; Intel</p>
+        <p class="badge"><span class="dot"></span> v1.20.0 &middot; Windows 10 &amp; 11 &middot; Linux &middot; AMD &middot; NVIDIA &middot; Intel</p>
         <h1>Automatic PC best<br /><span class="grad">gaming performance.</span></h1>
         <p class="lead">
           Pick a goal — <b>Competitive</b>, <b>Best performance</b>, <b>Balanced</b> or <b>Best graphics</b> —
           and flip <b>Auto Mode</b> on. FrameForge scans your PC and applies only the tweaks that fit your
           hardware. Every change is listed, and one button puts it all back.
         </p>
+        <p class="lead">On Linux the same app tunes the real kernel — CPU governor, power profile, PCIe and
+          storage latency, a real Game Booster and an undo for every value. No demo mode.</p>
         <div class="hero-actions">
           <a class="btn btn-primary btn-lg" href="https://github.com/toer15/frameforge/releases/latest">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
@@ -199,6 +202,12 @@
       </header>
 
       <div class="features">
+        <article class="feature reveal" id="linux">
+          <span class="f-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16M6 17V9m4 8V5m4 12v-6m4 6v-9"/></svg></span>
+          <h3>Linux, for real</h3>
+          <p>A dedicated Linux page reads your actual machine from sysfs and procfs, then sets the CPU governor, energy-perf bias, kernel, PCIe, I/O scheduler and network for gaming — one password prompt for the kernel and device values, every old value saved, one button to undo.</p>
+        </article>
+
         <article class="feature reveal">
           <span class="f-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/><circle cx="12" cy="12" r="4"/></svg></span>
           <h3>Auto Mode</h3>
@@ -346,7 +355,7 @@
       <div class="install-copy reveal">
         <p class="eyebrow">Install</p>
         <h2>Download, run, say yes.</h2>
-        <p class="section-lead">The installer is a normal Windows setup. After that, updates arrive inside the app.</p>
+        <p class="section-lead">The installer is a normal Windows setup. After that, updates arrive inside the app. On Linux, install the <code>.deb</code> (recommended) or run the AppImage — both are on every release.</p>
 
         <ol class="install-steps">
           <li>
@@ -363,6 +372,10 @@
           </li>
         </ol>
 
+        <p class="section-lead"><b>Linux:</b> <code>sudo apt install ./FrameForge-Linux-x.x.x-amd64.deb</code>, or
+          <code>chmod +x FrameForge-Linux-x.x.x-x86_64.AppImage &amp;&amp; ./FrameForge-Linux-x.x.x-x86_64.AppImage</code>.
+          The AppImage updates itself in the app.</p>
+
         <a class="btn btn-primary btn-lg" href="https://github.com/toer15/frameforge/releases/latest">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
           Get the latest version
@@ -372,9 +385,9 @@
       <aside class="install-card reveal">
         <p class="ic-label">Good to know</p>
         <h3>Beta, and honest about it</h3>
-        <p>FrameForge has been tested in a sample setup, not on thousands of real PCs. If something goes wrong, use <b>Undo all changes</b> or Windows System Restore.</p>
+        <p>FrameForge has been tested in a sample setup, not on thousands of real PCs. If something goes wrong, use <b>Undo all changes</b> — on Linux that restores every saved sysctl and sysfs value — or Windows System Restore.</p>
         <div class="ic-facts">
-          <div><span>OS</span><b>Windows 10 / 11, 64-bit</b></div>
+          <div><span>OS</span><b>Windows 10 / 11 &middot; Linux x86_64</b></div>
           <div><span>Admin</span><b>Required</b></div>
           <div><span>Account</span><b>None</b></div>
           <div><span>Price</span><b>Free</b></div>
@@ -404,6 +417,10 @@
           <p>It’s built for AMD, NVIDIA and Intel systems. FrameForge reads your hardware first and switches off any boost that would hurt it — a laptop never gets the “no power saving” tweaks, an older card never gets GPU scheduling.</p>
         </details>
         <details>
+          <summary>Does it work on Linux?</summary>
+          <p>Yes, and it is not a demo. The Linux page reads your real hardware and writes the settings your kernel actually offers — CPU governor, energy-perf bias, swappiness, max_map_count, hugepages, I/O scheduler, PCIe ASPM, AMD DPM, NVIDIA persistence, BBR/fq, platform profile and power-profiles-daemon. Every old value is saved and <b>Undo all changes</b> puts it back. Settings your kernel does not expose are shown as unavailable instead of guessed. The Game Booster and the cleaner work on Linux too, and shader caches are never deleted. The Windows-only pages (Home, Tweaks, Fix, virus scan and FPS limiter) are hidden there — the Linux page, Game Booster, cleaner, Controller tab and AI chat are the Linux app.</p>
+        </details>
+        <details>
           <summary>Can it break my PC?</summary>
           <p>Every change is a documented Windows setting with its before and after value, made after a restore point. <b>Undo all changes</b> puts things back, and Windows System Restore is there as well. The app is early beta, so it says so plainly.</p>
         </details>
@@ -431,7 +448,7 @@
   <section class="cta">
     <div class="wrap cta-inner reveal">
       <div>
-        <h2>Stop guessing which Windows setting costs you frames.</h2>
+        <h2>Stop guessing which setting costs you frames.</h2>
         <p>Pick a goal, flip Auto Mode on, and keep playing.</p>
       </div>
       <a class="btn btn-primary btn-lg" href="https://github.com/toer15/frameforge/releases/latest">
@@ -458,7 +475,7 @@
       <a href="https://github.com/toer15/frameforge/issues">Report a bug</a>
       <a href="https://github.com/toer15/frameforge/blob/main/DEVELOPING.md">Developers</a>
     </nav>
-    <p class="footer-note">© <span id="year">2026</span> TwicyTom · Windows 10/11 · AMD, NVIDIA and Intel</p>
+    <p class="footer-note">© <span id="year">2026</span> TwicyTom · Windows 10/11 and Linux · AMD, NVIDIA and Intel</p>
   </div>
 </footer>
 
