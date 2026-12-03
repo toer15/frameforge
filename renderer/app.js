@@ -213,6 +213,7 @@ ff.onDone(async (d) => {
         toast(d.restartRecommended ? `Auto Mode is on. This PC is tuned for maximum Linux gaming.${counts} Restart when convenient.` : `Auto Mode is on. This PC is tuned for maximum Linux gaming.${counts}`, 6000);
       }
       else toast('Every Linux value FrameForge changed is back how it was.', 6000);
+      if (d.autostartError) toast(`Auto Mode changed, but the hidden sign-in entry could not be updated: ${d.autostartError}`, 10000);
     }
     return;
   }
@@ -1276,23 +1277,44 @@ ff.fix.onAuto((a) => {
 
 /* Restart countdown — FrameForge restarts the PC itself when a fix needs it (you can cancel). */
 const RS_C = 2 * Math.PI * 52;
+let rsForce = false;
 ff.fix.onRestart((r) => {
   const modal = $('#rsModal');
   if (r.cancelled || r.failed) {
+    rsForce = false;
     modal.classList.add('hidden');
     toast(r.failed ? r.message : 'Restart cancelled. Restart whenever it suits you — FrameForge finishes up by itself afterwards.', r.failed ? 9000 : 5000);
     refreshFix();
     return;
   }
   modal.classList.remove('hidden');
+  if (r.blocked) {
+    // Linux accepted the graceful reboot but an app is holding it. Only a second, explicit click forces it.
+    rsForce = true;
+    $('#rsLeft').textContent = '0';
+    $('#rsArc').style.strokeDashoffset = RS_C;
+    $('#rsTitle').textContent = 'Linux is waiting for an app to finish';
+    $('#rsText').textContent = r.message || 'Save anything still open, then press Force restart to skip the app that is holding the shutdown.';
+    $('#rsCancel').textContent = 'Cancel';
+    $('#rsNow').textContent = 'Force restart';
+    $$('#rsCancel, #rsNow').forEach((b) => (b.disabled = false));
+    return;
+  }
   if (r.restarting) {
+    rsForce = false;
     $('#rsLeft').textContent = '0';
     $('#rsArc').style.strokeDashoffset = RS_C;
     $('#rsTitle').textContent = r.bios ? 'Restarting into the BIOS…' : 'Restarting…';
+    $('#rsText').textContent = r.linux
+      ? 'Linux is shutting down now. If it asks for your password, approve it — the restart continues by itself. Save anything you still have open.'
+      : 'Windows is restarting now. Save anything you still have open.';
     $$('#rsCancel, #rsNow').forEach((b) => (b.disabled = true));
     return;
   }
+  rsForce = false;
   $$('#rsCancel, #rsNow').forEach((b) => (b.disabled = false));
+  $('#rsCancel').textContent = 'Cancel';
+  $('#rsNow').textContent = 'Restart now';
   $('#rsLeft').textContent = r.left;
   $('#rsArc').style.strokeDashoffset = RS_C * (1 - r.left / r.total);
   $('#rsTitle').textContent = r.bios ? `Restarting into the BIOS in ${r.left} s` : `Restarting your PC in ${r.left} s`;
@@ -1300,11 +1322,11 @@ ff.fix.onRestart((r) => {
   $('#rsText').textContent = r.bios
     ? 'Your PC restarts straight into the BIOS — no key tapping. Change the one setting from the steps (take a photo of them now), press F10 to save, and FrameForge checks the RAM speed when Windows is back.'
     : onLinux
-      ? `${r.reason}. Save anything you have open — this PC reboots, and FrameForge re-applies the saved tuning when it next opens with Auto Mode on.`
+      ? `${r.reason}. Save anything you have open — if an app holds the shutdown, FrameForge asks before forcing it. FrameForge re-applies the saved tuning at sign-in when Auto Mode and “Put the tuning back after a reboot” are on.`
       : `${r.reason}. FrameForge opens again by itself afterwards and checks that everything worked.`;
 });
 $('#rsCancel').onclick = () => ff.fix.cancelRestart();
-$('#rsNow').onclick = () => ff.fix.restartNow();
+$('#rsNow').onclick = () => (rsForce ? ff.fix.forceRestart() : ff.fix.restartNow());
 
 $('#fixAllBtn').onclick = async () => {
   if (fixAllRunning) return;
@@ -2106,7 +2128,7 @@ function renderLinuxState(L) {
     restart.title = !done
       ? ''
       : L.active >= L.available
-        ? 'Restart when convenient. The values are already live; FrameForge re-applies them when it next opens with Auto Mode on.'
+        ? 'Restart when convenient. The values are already live; FrameForge re-applies them at sign-in when Auto Mode and “Put the tuning back after a reboot” are on.'
         : `${L.active} of ${L.available} settings are on; some optional device values were refused. Restart when convenient — the rest is already live.`;
   }
   renderLinuxRig(L.rig);

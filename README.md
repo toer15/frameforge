@@ -75,9 +75,14 @@ DRM, and its **Linux** page tunes it for gaming:
   the network stack.
 - **Optimize for gaming checks every setting this PC offers**, not only the ones that look off, and reports
   how many were checked, changed and already right. A **Restart PC** button appears afterwards; the values
-  are already live, the restart is for a clean driver/firmware start. FrameForge installs a standard
-  `~/.config/autostart` entry (Settings → Linux → Start FrameForge when I sign in) so it starts hidden after
-  the reboot and re-applies Auto Mode — the kernel tuning is not lost until you open the app again.
+  are already live, the restart is for a clean driver/firmware start. While Auto Mode and Settings → Linux →
+  “Put the tuning back after a reboot” are on, FrameForge adds a standard `~/.config/autostart` entry so it
+  starts hidden after the reboot and re-applies the tuning. Turning either off removes that entry, so
+  FrameForge never starts hidden with nothing to do.
+- **Restart PC really restarts:** it asks logind for a normal reboot, falls back to `shutdown -r now` and
+  `reboot -f`, then one password prompt. If an app holds the shutdown, it offers an explicit **Force
+  restart** button rather than killing unsaved work; a forced restart that is accepted but does not happen
+  brings the window back after twenty seconds instead of sitting on “Restarting…”.
 - **One password prompt** covers a whole batch of kernel and device values (NVIDIA persistence is folded
   into the same script), through `pkexec` or `sudo`; the desktop’s power daemon may use its own permission
   prompt. FrameForge

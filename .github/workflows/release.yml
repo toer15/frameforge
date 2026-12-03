@@ -93,10 +93,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xauth
 
+      - name: Check a stale sign-in entry cannot start a hidden window
+        run: |
+          set -euo pipefail
+          chmod +x dist/*.AppImage
+          ( cd /tmp && "$GITHUB_WORKSPACE"/dist/*.AppImage --appimage-extract >/dev/null )
+          xvfb-run -a node build/linux-hidden-smoke.js /tmp/squashfs-root/frameforge
+
       - name: Start the AppImage and check its window really renders
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
+          # A stale entry from an older release must be removed when Auto Mode is off, not start FrameForge hidden.
+          mkdir -p "$HOME/.config/autostart"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=FrameForge Auto Mode' 'Exec="/tmp/stale/frameforge" --hidden' 'X-FrameForge-Autostart=true' > "$HOME/.config/autostart/frameforge.desktop"
           chmod +x dist/*.AppImage
           ( cd /tmp && "$GITHUB_WORKSPACE"/dist/*.AppImage --appimage-extract >/dev/null )
           setsid timeout 60s xvfb-run -a /tmp/squashfs-root/frameforge \

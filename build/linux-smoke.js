@@ -3,6 +3,9 @@
 // in the footer. Used by .github/workflows/release.yml for the AppImage and for the installed .deb.
 //
 //   node build/linux-smoke.js <remote-debugging-port> [expected-version]
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const port = Number(process.argv[2] || 9222);
@@ -119,6 +122,9 @@ async function main() {
   if (!info.restart) throw new Error('the Restart PC action is missing from the Linux page');
   if (!info.restartHidden) throw new Error('the Restart PC action is visible before Auto Mode has run');
   if (info.text <= 200) throw new Error(`the page is nearly blank (${info.text} characters of text)`);
+  // A fresh install has Auto Mode off, so it must not leave a hidden sign-in entry behind.
+  const autostart = path.join(os.homedir(), '.config/autostart/frameforge.desktop');
+  if (fs.existsSync(autostart)) throw new Error('Auto Mode is off but the hidden sign-in entry still exists');
   console.log('LINUX_SMOKE_OK');
 }
 

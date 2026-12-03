@@ -116,6 +116,7 @@ contextBridge.exposeInMainWorld('ff', {
     onAuto: on('fix:auto'),
     cancelRestart: () => ipcRenderer.invoke('restart:cancel'),
     restartNow: () => ipcRenderer.invoke('restart:now'),
+    forceRestart: () => ipcRenderer.invoke('restart:force'),
     onRestart: on('restart:countdown'),
   },
   tw: {

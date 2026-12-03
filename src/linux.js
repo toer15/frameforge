@@ -164,19 +164,21 @@ class LinuxEngine {
    * Run one script with the rights it needs. Returns { ok, message }.
    * A missing graphical password agent is reported, never worked around.
    */
-  async privileged(script, why = 'these Linux tweaks') {
+  async privileged(script, why = 'these Linux tweaks', timeoutMs = null) {
     if (this.elevate) return this.elevate(script);
     const method = await this.method();
     if (method === 'root') {
-      const r = await this.runner('sh', ['-c', script], { timeout: 60000 });
+      const r = await this.runner('sh', ['-c', script], { timeout: timeoutMs || 60000 });
       return this.scriptResult(r);
     }
     if (method === 'pkexec') {
-      const r = await this.runner('pkexec', ['/bin/sh', '-c', script], { timeout: 180000, env: this.env });
+      // A dismissed password dialog leaves pkexec waiting. Callers that cannot wait (restart) pass a
+      // shorter timeout so the UI can recover instead of sitting on "Restarting…" indefinitely.
+      const r = await this.runner('pkexec', ['/bin/sh', '-c', script], { timeout: timeoutMs || 180000, env: this.env });
       return this.scriptResult(r, 'pkexec');
     }
     if (method === 'sudo') {
-      const r = await this.runner('sudo', ['-n', '/bin/sh', '-c', script], { timeout: 60000 });
+      const r = await this.runner('sudo', ['-n', '/bin/sh', '-c', script], { timeout: timeoutMs || 60000 });
       return this.scriptResult(r);
     }
     return {
@@ -1988,6 +1990,16 @@ function autostartDesktop(execPath) {
   ].join('\n');
 }
 
+/** Autostart is only useful while Auto Mode has tuning to put back after a reboot. */
+function linuxAutostartWanted(settings) {
+  return !!(settings && settings.autoMode && settings.reapplyOnStartup);
+}
+
+/** A hidden launch is allowed only when it has tuning to reapply (and was not explicitly told not to). */
+function linuxHiddenStartWanted({ hidden = false, reopened = false, settings = null, noReapply = false } = {}) {
+  return !!(hidden && !reopened && !noReapply && linuxAutostartWanted(settings));
+}
+
 /** Install or remove FrameForge's own ~/.config/autostart entry. Never touches a file we did not write. */
 async function setLinuxAutostart(on, { home = os.homedir(), execPath = process.env.APPIMAGE || process.execPath } = {}) {
   const dir = path.join(home, '.config/autostart');
@@ -1995,9 +2007,18 @@ async function setLinuxAutostart(on, { home = os.homedir(), execPath = process.e
   if (!on) {
     try {
       const old = fs.readFileSync(file, 'utf8');
-      if (old.includes('X-FrameForge-Autostart=true')) fs.unlinkSync(file);
-    } catch {}
-    return { ok: true, path: file, removed: true };
+      // Never delete a file with our name that the user or another app wrote.
+      if (!old.includes('X-FrameForge-Autostart=true')) return { ok: true, path: file, removed: false };
+      fs.unlinkSync(file);
+      return { ok: true, path: file, removed: true };
+    } catch (e) {
+      if (e && e.code === 'ENOENT') return { ok: true, path: file, removed: false };
+      return {
+        ok: false,
+        path: file,
+        message: `Could not remove FrameForge from your sign-in apps (${String((e && e.message) || e)}).`,
+      };
+    }
   }
   if (!execPath) return { ok: false, message: 'FrameForge could not work out its own launch path.' };
   try {
@@ -2009,23 +2030,32 @@ async function setLinuxAutostart(on, { home = os.homedir(), execPath = process.e
   }
 }
 
-/** Restart a Linux PC, normally through logind, with one privileged fallback if it refuses. */
-async function requestLinuxRestart({ runner = run, elevate = null } = {}) {
+/**
+ * Restart a Linux PC through logind, then through the normal shutdown path, then through one privileged
+ * prompt. `force` asks systemd to skip inhibitors; the window uses it only after the user explicitly
+ * chooses Force restart. Every command has a timeout: the window must never sit on "Restarting…" forever
+ * because a password dialog is unanswered or logind is unavailable.
+ */
+async function requestLinuxRestart({ runner = run, elevate = null, force = false } = {}) {
+  const args = ['reboot', ...(force ? ['--force'] : []), '--no-block'];
+  const say = 'Linux did not start the restart. Use the power menu to restart, then open FrameForge again.';
   try {
-    const direct = await runner('systemctl', ['reboot'], { timeout: 10000 });
+    const direct = await runner('systemctl', args, { timeout: 5000 });
     if (direct && direct.code === 0) return { ok: true, via: 'systemctl' };
-    if (!elevate) {
-      return {
-        ok: false,
-        message: 'The system refused the restart. Use the power menu to restart, then open FrameForge again.',
-      };
-    }
-    const help = await elevate('systemctl reboot || reboot', 'restarting this PC');
+    // shutdown(8) is the same logind request on most distributions and works on those without systemctl.
+    const shutdown = await runner('shutdown', ['-r', 'now'], { timeout: 4000 });
+    if (shutdown && shutdown.code === 0) return { ok: true, via: 'shutdown' };
+    // Last-resort direct call for a root session.
+    const reboot = await runner('reboot', ['-f'], { timeout: 4000 });
+    if (reboot && reboot.code === 0) return { ok: true, via: 'reboot' };
+    if (!elevate) return { ok: false, message: say };
+    const script = `systemctl reboot ${force ? '--force ' : ''}--no-block || shutdown -r now || /sbin/reboot -f`;
+    const help = await elevate(script, 'restarting this PC');
     return help && help.ok
       ? { ok: true, via: 'elevated' }
-      : { ok: false, message: (help && help.message) || 'The system refused the restart. Use the power menu to restart, then open FrameForge again.' };
+      : { ok: false, message: (help && help.message) || say };
   } catch (e) {
-    return { ok: false, message: String((e && e.message) || e) || 'The system refused the restart. Use the power menu to restart, then open FrameForge again.' };
+    return { ok: false, message: String((e && e.message) || e) || say };
   }
 }
 
@@ -2042,6 +2072,8 @@ module.exports = {
   safeValue,
   readProc,
   autoTweakIds,
+  linuxAutostartWanted,
+  linuxHiddenStartWanted,
   autostartDesktop,
   setLinuxAutostart,
   requestLinuxRestart,

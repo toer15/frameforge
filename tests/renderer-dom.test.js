@@ -61,6 +61,9 @@ test('Windows-only pages are hidden on Linux and the Linux page is hidden on Win
 test('Linux has a Restart PC action that is hidden until Auto Mode has applied the tuning', () => {
   assert.match(html, /<button class="primary heat hidden" id="lxRestart">Restart PC<\/button>/);
   assert.match(app, /\$\('#lxRestart'\)\.onclick = \(\) => \{[\s\S]*?ff\.restartPc\(\);/);
+  assert.match(app, /r\.blocked/);
+  assert.match(app, /ff\.fix\.forceRestart\(\)/);
+  assert.match(app, /Force restart/);
   assert.match(app, /restart\.classList\.toggle\('hidden', !done\)/);
   assert.match(app, /restart\.disabled = lxBusy/);
   assert.match(mainRestart, /systemctl.*reboot/);

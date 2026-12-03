@@ -31,11 +31,15 @@ Never leave a shipped change committed but unreleased.
   `tests/renderer-dom.test.js` on a real Ubuntu runner.
 - Linux: the engine (`src/linux.js`) is tested against a temporary `/sys` and `/proc` tree with a real
   `/bin/sh`, so the write whitelist, one-prompt batching, the 27-setting catalog (including the
-  1-second-hitch set), optional per-device refusals, backup/undo, game detection and the cache cleaner are
+  1-second-hitch set), optional per-device refusals, backup/undo, restart ordering, autostart gating,
+  game detection and the cache cleaner are
   all exercised without changing the host. `tests/renderer-dom.test.js` checks that every element the UI
   reaches for exists and that Windows-only pages stay hidden on Linux; the Restart PC action is checked
-  there and in the packaged-window smoke test.
+  there and in the packaged-window smoke test. The smoke test also checks that a fresh install with Auto
+  Mode off leaves no hidden sign-in entry; the entry is managed from Auto Mode and has no separate switch.
 - The packaged Linux app is smoke-tested under Xvfb: `build/linux-smoke.js` asks the real window whether
-  it is in Linux mode, showing the Linux page with the Windows pages hidden.
+  it is in Linux mode, showing the Linux page with the Windows pages hidden. `build/linux-hidden-smoke.js`
+  launches the packaged AppImage with a deliberately stale autostart entry and `--hidden`, then requires it
+  to exit on its own and remove the entry when Auto Mode is off.
 - Demo mode: `FRAMEFORGE_DEMO=1 npm start`; it needs the Electron binary from `npm ci` (do not use
   `--ignore-scripts` for a build).

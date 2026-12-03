@@ -1154,16 +1154,9 @@
           <div class="set-row">
             <div class="set-text">
               <h3>Put the tuning back after a reboot</h3>
-              <p>Kernel and device settings return to their defaults when Linux restarts. With this on, FrameForge applies the saved Linux tuning again a few seconds after it starts — so Auto Mode stays true across reboots.</p>
+              <p>Kernel and device settings return to their defaults when Linux restarts. When this is on and Auto Mode is on, FrameForge adds a hidden <code>~/.config/autostart</code> entry so it can put the saved tuning back a few seconds after you sign in. Turning this or Auto Mode off removes that entry — FrameForge will not start hidden with nothing to do.</p>
             </div>
             <label class="switch"><input type="checkbox" data-key="reapplyOnStartup" /><span></span></label>
-          </div>
-          <div class="set-row">
-            <div class="set-text">
-              <h3>Start FrameForge when I sign in</h3>
-              <p>Adds a normal <code>~/.config/autostart</code> entry so the tuning comes back after a restart without opening FrameForge yourself. It starts hidden, applies Auto Mode, and stays out of the way. Turn this off to remove the entry.</p>
-            </div>
-            <label class="switch"><input type="checkbox" data-key="startWithLinux" /><span></span></label>
           </div>
           <div class="set-row">
             <div class="set-text">

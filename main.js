@@ -55,6 +55,11 @@ let rig = null;
 let busy = false;
 let overlayShown = true;
 let quitting = false;
+// Linux restart watchdog: a successful systemctl call can still be held by an inhibitor or by a broken init,
+// so never leave the window on "Restarting…" with no way back.
+let linuxRestartWait = null;
+let linuxRestartGiveUp = null;
+let linuxRestartBlocked = false;
 let updates = null;
 let showWhenReady = false;
 
@@ -109,7 +114,29 @@ async function boot() {
   }
 
   const reopenedAfterUpdate = updateRelaunch.consume(app);
-  createMainWindow(process.argv.includes('--hidden') && !reopenedAfterUpdate, reopenedAfterUpdate);
+  let hiddenStart = process.argv.includes('--hidden') && !reopenedAfterUpdate;
+  // An old build could leave the sign-in entry behind after Auto Mode was turned off. Check before the
+  // window is created, not after: a hidden launch with no tuning to reapply is an invisible process on
+  // desktops without a tray. If the entry really cannot be removed, show the window instead of hiding it.
+  if (LINUX && hiddenStart && app.isPackaged) {
+    const hiddenAllowed = linux.linuxHiddenStartWanted({
+      hidden: hiddenStart,
+      reopened: reopenedAfterUpdate,
+      settings: settings.get(),
+      noReapply: process.argv.includes('--no-reapply'),
+    });
+    if (!hiddenAllowed) {
+      if (!linux.linuxAutostartWanted(settings.get())) {
+        const cleaned = await syncLinuxAutostart();
+        if (cleaned.ok) {
+          app.quit();
+          return;
+        }
+      }
+      hiddenStart = false;
+    }
+  }
+  createMainWindow(hiddenStart, reopenedAfterUpdate);
   createTray();
   scanjob.init({ send, onFinished: onScanFinished });
   updates = updater.setup({ send, getSettings: settings.get, onEvent: onUpdateEvent, isActive: () => !windowHidden() && mainWin.isFocused() });
@@ -200,8 +227,9 @@ async function bootLinux() {
   });
   linuxBoost = new linux.LinuxBoost({ extraGames: settings.get().linuxGameNames || [] });
   linuxCleaner = new linux.LinuxCleaner();
-  // Keep the sign-in entry in sync with the setting (and with the current AppImage path, which can change).
-  if (!DEMO && app.isPackaged) linux.setLinuxAutostart(!!settings.get().startWithLinux).catch(() => {});
+  // A stale entry from a previous build (or from Auto Mode being turned off while FrameForge was closed)
+  // must not start a hidden window with nothing to do.
+  await syncLinuxAutostart();
   rig = await linuxEngine.detect(settings.get().manualHardware).catch(() => null);
   // Only an NVIDIA machine needs nvidia-smi polled every two seconds; on AMD/Intel it is pure overhead.
   linuxSensors = new linux.LinuxSensors({ nvidia: rig && rig.gpu ? rig.gpu.vendor === 'nvidia' : null });
@@ -212,10 +240,22 @@ async function bootLinux() {
   await refreshLinuxSnapshot().catch(() => {});
   // CPU governor, kernel settings and device power levels are reset by a reboot. If Auto Mode is on, put the
   // saved tuning back by itself — that is the Linux equivalent of Windows' "reapply on start".
-  if (settings.get().autoMode && settings.get().reapplyOnStartup && !process.argv.includes('--no-reapply')) {
+  if (linux.linuxHiddenStartWanted({ hidden: true, settings: settings.get(), noReapply: process.argv.includes('--no-reapply') })) {
     setTimeout(() => runLinuxAuto(true, { quiet: true }), 4000);
   }
   rebuildTrayMenu();
+}
+
+/**
+ * The hidden sign-in entry exists only while Auto Mode has tuning to put back. Turning Auto Mode off,
+ * or the "put the tuning back" switch off, removes it; turning either back on installs it again.
+ */
+async function syncLinuxAutostart() {
+  if (!LINUX || DEMO || !app.isPackaged) return { ok: true, skipped: true };
+  const want = linux.linuxAutostartWanted(settings.get());
+  const r = await linux.setLinuxAutostart(want).catch((e) => ({ ok: false, message: String((e && e.message) || e) }));
+  if (!r.ok) console.warn('FrameForge autostart:', r.message || 'could not update the sign-in entry');
+  return r;
 }
 
 /** Every number the Linux page and the AI need about the current tuning. */
@@ -245,6 +285,7 @@ async function runLinuxAuto(on, { quiet = false } = {}) {
   lastRunLog = [];
   send('auto:busy', { on, quiet });
   let result = { ok: false, message: 'Nothing was changed.' };
+  let autostartError = '';
   try {
     if (on) {
       const list = await linuxEngine.snapshot();
@@ -271,6 +312,8 @@ async function runLinuxAuto(on, { quiet = false } = {}) {
     runState = null;
     if (!result.ok) step({ id: 'linux_tuning', name: 'Linux tuning', status: 'warn', message: result.message });
     await refreshLinuxSnapshot().catch(() => {});
+    const autoEntry = await syncLinuxAutostart();
+    if (autoEntry && autoEntry.ok === false) autostartError = autoEntry.message || 'The sign-in entry could not be updated.';
     rebuildTrayMenu();
     send('auto:done', {
       on,
@@ -284,6 +327,7 @@ async function runLinuxAuto(on, { quiet = false } = {}) {
       quiet,
       stopped: false,
       unresolved: result.ok ? 0 : 1,
+      autostartError,
     });
   }
   return result;
@@ -1759,23 +1803,85 @@ function removeResumeTask() {
   run('reg', ['delete', RUNONCE, '/v', 'FrameForgeResume', '/f']).catch(() => {});
 }
 
+function clearLinuxRestartWatch() {
+  if (linuxRestartWait) clearTimeout(linuxRestartWait);
+  if (linuxRestartGiveUp) clearTimeout(linuxRestartGiveUp);
+  linuxRestartWait = null;
+  linuxRestartGiveUp = null;
+  linuxRestartBlocked = false;
+}
+
+function linuxRestartFailed(message) {
+  clearLinuxRestartWatch();
+  quitting = false;
+  send('restart:countdown', {
+    failed: true,
+    linux: true,
+    message: message || 'Linux did not start the restart. Use the power menu to restart, then open FrameForge again.',
+  });
+}
+
+/**
+ * The graceful logind request normally reboots at once. If the PC is still here eight seconds later, an
+ * inhibitor (an unsaved editor, a VM) is holding it: keep the window usable and offer an explicit forced
+ * restart instead of silently killing someone's work or freezing on "Restarting…".
+ */
+function watchLinuxRestart() {
+  clearLinuxRestartWatch();
+  linuxRestartWait = setTimeout(() => {
+    if (!app.isReady()) return;
+    linuxRestartBlocked = true;
+    quitting = false;
+    send('restart:countdown', {
+      blocked: true,
+      linux: true,
+      message: 'Linux is waiting for an app to finish. Save anything still open, then press Force restart to skip it.',
+    });
+  }, 8000);
+}
+
+function linuxRestartElevate() {
+  return linuxEngine ? (script, why) => linuxEngine.privileged(script, why, 25000) : null;
+}
+
+async function forceLinuxRestart() {
+  if (!LINUX || !linuxRestartBlocked) return false;
+  clearLinuxRestartWatch();
+  quitting = true;
+  send('restart:countdown', { left: 0, restarting: true, linux: true });
+  const r = await linux.requestLinuxRestart({ runner: run, elevate: linuxRestartElevate(), force: true });
+  if (!r.ok) {
+    linuxRestartFailed(r.message);
+    return false;
+  }
+  linuxRestartGiveUp = setTimeout(() => {
+    if (!app.isReady()) return;
+    linuxRestartFailed('Linux accepted the forced restart but the PC is still running. Use the power menu to restart — your tuning is saved.');
+  }, 20000);
+  return true;
+}
+
 async function doRestart({ bios = false, auto = false } = {}) {
   if (auto) settings.set({ lastAutoRestart: Date.now() });
   send('restart:countdown', { left: 0, restarting: true, bios, linux: LINUX });
   if (DEMO) return true;
   if (LINUX) {
     // systemctl talks to logind, which normally allows an active local session to reboot without a
-    // password. If it refuses, requestLinuxRestart asks for rights once with the same pkexec/sudo path
-    // the tweaks use.
+    // password. If it refuses, requestLinuxRestart tries shutdown(8), then asks for rights once with the
+    // same pkexec/sudo path the tweaks use. The watchdog catches a command that reports success but is
+    // held by an inhibitor.
+    // Ask for a normal, graceful reboot first. If an inhibitor holds it, the watchdog offers an explicit
+    // Force restart instead of killing unsaved work without another click.
     const restart = await linux.requestLinuxRestart({
       runner: run,
-      elevate: linuxEngine ? (script, why) => linuxEngine.privileged(script, why) : null,
+      elevate: linuxRestartElevate(),
     });
     if (!restart.ok) {
-      send('restart:countdown', { failed: true, linux: true, message: restart.message || 'The system refused the restart. Use the power menu to restart, then open FrameForge again.' });
+      linuxRestartFailed(restart.message);
       return false;
     }
     quitting = true;
+    watchLinuxRestart();
     return true;
   }
   await prepareResume();
@@ -1828,6 +1934,12 @@ function restartCountdown({ seconds = 60, reason = 'Restarting to finish the fix
   });
 }
 function cancelRestart() {
+  if (linuxRestartBlocked) {
+    clearLinuxRestartWatch();
+    quitting = false;
+    send('restart:countdown', { cancelled: true, linux: true });
+    return true;
+  }
   if (!restartTimer) return false;
   clearInterval(restartTimer);
   restartTimer = null;
@@ -1843,6 +1955,7 @@ function cancelRestart() {
 }
 ipcMain.handle('restart:cancel', () => cancelRestart());
 ipcMain.handle('restart:now', () => (restartTimer && restartCountdown.now ? (restartCountdown.now(), true) : false));
+ipcMain.handle('restart:force', () => forceLinuxRestart());
 
 /** Restarting by itself is allowed at most once every 3 hours — a restart that doesn't clear the problem never loops. */
 function mayAutoRestart() {
@@ -2758,12 +2871,22 @@ ipcMain.handle('notice:dismiss', () => {
   settings.set({ restartedNotice: false });
   return changeList();
 });
-ipcMain.handle('auto:offKeep', () => {
+ipcMain.handle('auto:offKeep', async () => {
   if (busy) return false;
   settings.set({ autoMode: false });
+  // Await the unlink: the user may close FrameForge immediately, and a hidden entry left behind would
+  // start it at the next sign-in with nothing to do.
+  const autoEntry = LINUX ? await syncLinuxAutostart() : { ok: true };
   rebuildTrayMenu();
-  send('auto:done', { on: false, needsReboot: false, active: LINUX ? (linuxSnapshot ? linuxSnapshot.active : 0) : optimizer.activeCount(), kept: true });
-  return true;
+  send('auto:done', {
+    on: false,
+    needsReboot: false,
+    active: LINUX ? (linuxSnapshot ? linuxSnapshot.active : 0) : optimizer.activeCount(),
+    kept: true,
+    autostartError: autoEntry.ok ? '' : autoEntry.message || 'The sign-in entry could not be removed.',
+  });
+  // The mode did switch off, but do not tell the IPC caller the cleanup succeeded when it did not.
+  return !!autoEntry.ok;
 });
 ipcMain.handle('profile:reset', () => {
   settings.set({ tweaksCustomized: false });
@@ -2822,12 +2945,11 @@ ipcMain.handle('settings:set', async (_e, patch) => {
       return { ...settings.get(), _error: r.message };
     }
   }
-  if ('startWithLinux' in patch && LINUX && !DEMO && app.isPackaged) {
-    const r = await linux.setLinuxAutostart(!!patch.startWithLinux);
-    if (!r.ok) {
-      settings.set({ startWithLinux: !patch.startWithLinux });
-      return { ...settings.get(), _error: r.message };
-    }
+  // Auto Mode owns the sign-in entry now: there is no separate switch that can leave FrameForge
+  // starting hidden while Auto Mode is off. Changing this switch while Auto Mode is on updates it here.
+  if ('reapplyOnStartup' in patch && LINUX) {
+    const autoEntry = await syncLinuxAutostart();
+    if (!autoEntry.ok) return { ...settings.get(), _error: autoEntry.message || 'The sign-in entry could not be updated.' };
   }
   let hotkeyFailed = false;
   if ('overlayHotkey' in patch && patch.overlayHotkey !== before.overlayHotkey) hotkeyFailed = !registerHotkey();
@@ -2960,6 +3082,7 @@ ipcMain.on('window:close', () => mainWin && mainWin.close());
 
 app.on('before-quit', () => {
   quitting = true;
+  clearLinuxRestartWatch();
   globalShortcut.unregisterAll();
   if (LINUX) {
     if (linuxSensors) linuxSensors.stop();

@@ -1,3 +1,14 @@
+**FrameForge 1.22.0: Auto Mode owns the sign-in entry, and Restart PC really restarts**
+
+- **The hidden sign-in entry now exists only while Auto Mode has tuning to put back.** Auto Mode must be on and “Put the tuning back after a reboot” must be on. Turning either off (or pressing Undo all) removes `~/.config/autostart/frameforge.desktop`; a stale entry left by an old build is checked before a hidden window is created, and cleaned up at the next start. FrameForge no longer starts hidden with nothing to do.
+- **Restart PC now goes all the way through.** It asks logind for a normal reboot first, then tries `shutdown -r now`, `reboot -f`, and one password prompt through pkexec or sudo. If an app is holding the shutdown, FrameForge says so and offers an explicit **Force restart** button — it does not kill unsaved work on its own. If the PC is still running twenty seconds after a forced restart, the window comes back with the reason instead of sitting on “Restarting…” forever. Every command has a timeout, so a dismissed or hidden password dialog cannot freeze the page, and the modal tells you to approve the prompt if Linux asks.
+- **The tuning comes back after the restart.** Auto Mode stays on across a reboot; with “Put the tuning back after a reboot” also on, the hidden entry opens FrameForge at sign-in and re-applies the saved tuning. There is no separate autostart switch to leave on by mistake.
+- **All of it stays reversible.** One password prompt for the batch, every old value saved, exact before → after in the change list, and **Undo all** restores the old values.
+- **Verified on Linux in CI:** restart ordering and the explicit force path, autostart gating, the real engine against a sandboxed `/sys` and `/proc`, the renderer boot, and the packaged AppImage and `.deb` under Xvfb — including a stale entry that cannot start a hidden window and a fresh install that leaves no sign-in entry.
+- **Downloads:** **FrameForge-Linux-1.22.0-x86_64.AppImage** and **FrameForge-Linux-1.22.0-amd64.deb** are on this release page. Windows is unchanged.
+
+## Previous release
+
 **FrameForge 1.21.0: every Linux setting, and the 1-second hitches**
 
 - **Optimize for gaming now really applies everything.** It no longer skips the run when the values already look right: it checks and re-applies **every setting this Linux PC offers**, reads each value back, and tells you how many were checked, changed and already correct. If your PC offers 23 settings and all 23 are already in place, it says so instead of doing nothing.

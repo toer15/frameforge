@@ -1,7 +1,7 @@
 {
   "name": "frameforge",
   "productName": "FrameForge",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "description": "FrameForge – real gaming performance tuning for Windows and Linux, with a Game Booster, cleaner and controller tools",
   "main": "main.js",
   "author": "TwicyTom",

@@ -20,6 +20,8 @@ const {
   safeValue,
   readProc,
   autoTweakIds,
+  linuxAutostartWanted,
+  linuxHiddenStartWanted,
   autostartDesktop,
   setLinuxAutostart,
   requestLinuxRestart,
@@ -498,6 +500,25 @@ test('Linux: a normal refused write still records every value that did change', 
   assert.ok(stores.backups.get('kernel_nmi'), 'the successful value has an exact Undo');
 });
 
+test('Linux: the sign-in entry is wanted only while Auto Mode has tuning to reapply', () => {
+  assert.equal(linuxAutostartWanted({ autoMode: false, reapplyOnStartup: true }), false);
+  assert.equal(linuxAutostartWanted({ autoMode: true, reapplyOnStartup: false }), false);
+  assert.equal(linuxAutostartWanted({ autoMode: false, reapplyOnStartup: false }), false);
+  assert.equal(linuxAutostartWanted({ autoMode: true, reapplyOnStartup: true }), true);
+  assert.equal(linuxAutostartWanted(null), false);
+});
+
+test('Linux: a hidden start is allowed only when it has Auto Mode tuning to reapply', () => {
+  const on = { autoMode: true, reapplyOnStartup: true };
+  assert.equal(linuxHiddenStartWanted({ hidden: true, settings: on }), true);
+  assert.equal(linuxHiddenStartWanted({ hidden: false, settings: on }), false);
+  assert.equal(linuxHiddenStartWanted({ hidden: true, reopened: true, settings: on }), false);
+  assert.equal(linuxHiddenStartWanted({ hidden: true, settings: on, noReapply: true }), false);
+  assert.equal(linuxHiddenStartWanted({ hidden: true, settings: { autoMode: false, reapplyOnStartup: true } }), false);
+  assert.equal(linuxHiddenStartWanted({ hidden: true, settings: { autoMode: true, reapplyOnStartup: false } }), false);
+  assert.equal(linuxHiddenStartWanted({ hidden: true }), false);
+});
+
 test('Linux: the sign-in entry uses --hidden and only removes a file FrameForge wrote', async () => {
   const home = temp();
   const desktop = autostartDesktop('/opt/FrameForge/frameforge');
@@ -518,12 +539,12 @@ test('Linux: the sign-in entry uses --hidden and only removes a file FrameForge 
   assert.equal(fs.existsSync(file), true);
 });
 
-test('Linux: restart uses logind, then one privileged fallback, and reports refusal', async () => {
+test('Linux: restart tries logind, shutdown and reboot, then one bounded privileged fallback', async () => {
   const calls = [];
-  let direct = { code: 1, stdout: '', stderr: 'refused' };
+  let fail = true;
   const runner = async (cmd, args) => {
     calls.push([cmd, ...args].join(' '));
-    return direct;
+    return fail ? { code: 1, stdout: '', stderr: 'refused' } : { code: 0, stdout: '', stderr: '' };
   };
   const elevated = [];
   const first = await requestLinuxRestart({
@@ -535,18 +556,31 @@ test('Linux: restart uses logind, then one privileged fallback, and reports refu
   });
   assert.equal(first.ok, true);
   assert.equal(elevated.length, 1, 'exactly one privileged fallback');
-  assert.match(elevated[0][0], /systemctl reboot/);
+  assert.match(elevated[0][0], /systemctl reboot --no-block/);
+  assert.match(elevated[0][0], /shutdown -r now/);
+  assert.ok(calls.some((c) => c === 'shutdown -r now'), 'shutdown(8) is tried before prompting');
+  assert.ok(calls.some((c) => c === 'reboot -f'), 'a root reboot is tried before prompting');
 
-  direct = { code: 0, stdout: '', stderr: '' };
+  fail = false;
+  calls.length = 0;
   const second = await requestLinuxRestart({ runner, elevate: () => assert.fail('no prompt when logind accepts') });
   assert.equal(second.ok, true);
   assert.equal(second.via, 'systemctl');
+  assert.equal(calls[0], 'systemctl reboot --no-block');
 
-  direct = { code: 1, stdout: '', stderr: 'no' };
-  const third = await requestLinuxRestart({ runner, elevate: async () => ({ ok: false, message: 'The administrator prompt was dismissed.' }) });
-  assert.equal(third.ok, false);
-  assert.match(third.message, /dismissed/);
-  assert.ok(calls.length >= 3);
+  fail = true;
+  const forceCalls = [];
+  const forced = await requestLinuxRestart({
+    runner: async (cmd, args) => {
+      forceCalls.push([cmd, ...args].join(' '));
+      return { code: 1, stdout: '', stderr: 'no' };
+    },
+    elevate: async () => ({ ok: false, message: 'The administrator prompt was dismissed.' }),
+    force: true,
+  });
+  assert.equal(forced.ok, false);
+  assert.match(forced.message, /dismissed/);
+  assert.equal(forceCalls[0], 'systemctl reboot --force --no-block');
 });
 
 test('Linux: Optimize checks and applies every available setting, including the 1-second-hitch set, in one prompt', async () => {
