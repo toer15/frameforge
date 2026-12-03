@@ -251,7 +251,9 @@ async function bootLinux() {
  * or the "put the tuning back" switch off, removes it; turning either back on installs it again.
  */
 async function syncLinuxAutostart() {
-  if (!LINUX || DEMO || !app.isPackaged) return { ok: true, skipped: true };
+  // DEMO is true on every non-Windows platform (it marks the Windows-only demo path), so it cannot gate
+  // Linux autostart here. Only the explicit Linux demo flag and an unpackaged dev run are skipped.
+  if (!LINUX || process.env.FRAMEFORGE_DEMO === '1' || !app.isPackaged) return { ok: true, skipped: true };
   const want = linux.linuxAutostartWanted(settings.get());
   const r = await linux.setLinuxAutostart(want).catch((e) => ({ ok: false, message: String((e && e.message) || e) }));
   if (!r.ok) console.warn('FrameForge autostart:', r.message || 'could not update the sign-in entry');
