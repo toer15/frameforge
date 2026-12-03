@@ -60,6 +60,8 @@ async function pageInfo(ws) {
             tweaks: document.querySelectorAll('#lxTweaks .lx-tweak').length,
             checks: document.querySelectorAll('#lxChecks .lx-check').length,
             tools: document.querySelectorAll('#lxTools .lx-tool').length,
+            restart: !!document.querySelector('#lxRestart'),
+            restartHidden: (() => { const b = document.querySelector('#lxRestart'); return !!b && b.classList.contains('hidden'); })(),
             text: (document.body.innerText || '').trim().length
           })`,
         },
@@ -99,7 +101,7 @@ async function main() {
     } catch {
       info = null; // the page is still navigating
     }
-    if (info && info.version.includes(expected) && info.linux && info.linuxView && info.tweaks >= 5 && info.text > 200) break;
+    if (info && info.version.includes(expected) && info.linux && info.linuxView && info.tweaks >= 20 && info.restart && info.text > 200) break;
     await sleep(250);
   }
   if (!info) throw new Error('the page never answered');
@@ -113,7 +115,9 @@ async function main() {
   if (!info.linuxView) throw new Error('the Linux page is not the one on screen');
   if (!info.linuxNav) throw new Error('the Linux entry is missing from the sidebar');
   if (!info.windowsHidden) throw new Error('a Windows-only page is visible on Linux');
-  if (info.tweaks < 5) throw new Error(`the Linux page listed only ${info.tweaks} tweaks`);
+  if (info.tweaks < 20) throw new Error(`the Linux page listed only ${info.tweaks} tweaks`);
+  if (!info.restart) throw new Error('the Restart PC action is missing from the Linux page');
+  if (!info.restartHidden) throw new Error('the Restart PC action is visible before Auto Mode has run');
   if (info.text <= 200) throw new Error(`the page is nearly blank (${info.text} characters of text)`);
   console.log('LINUX_SMOKE_OK');
 }

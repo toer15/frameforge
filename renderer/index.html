@@ -233,12 +233,13 @@
       <div class="lx-hero panel" id="lxHero">
         <div class="lx-hero-text">
           <h1>Linux gaming, tuned for real</h1>
-          <p id="lxLead">FrameForge reads this PC and changes the Linux settings that actually matter for games — full CPU clocks, Proton memory maps, GPU power level, the PCIe link, the I/O scheduler and more. Every value is read back from the kernel, and Undo puts the exact old value back.</p>
+          <p id="lxLead">FrameForge reads this PC and applies every Linux gaming setting it offers — full CPU clocks, Proton memory maps, GPU power level, the PCIe link, the storage path and a dedicated set for the one-second hitches Linux itself can cause. Every value is read back from the kernel, and Undo puts the exact old value back.</p>
           <div class="lx-hero-state" id="lxState">Reading this PC…</div>
           <div class="lx-buttons">
             <button class="primary heat" id="lxOptimize">Optimize for gaming</button>
             <button class="ghost" id="lxUndo">Undo all</button>
             <button class="ghost small" id="lxRefresh">Refresh</button>
+            <button class="primary heat hidden" id="lxRestart">Restart PC</button>
           </div>
           <div class="lx-log" id="lxLog" aria-live="polite"></div>
         </div>
@@ -1156,6 +1157,13 @@
               <p>Kernel and device settings return to their defaults when Linux restarts. With this on, FrameForge applies the saved Linux tuning again a few seconds after it starts — so Auto Mode stays true across reboots.</p>
             </div>
             <label class="switch"><input type="checkbox" data-key="reapplyOnStartup" /><span></span></label>
+          </div>
+          <div class="set-row">
+            <div class="set-text">
+              <h3>Start FrameForge when I sign in</h3>
+              <p>Adds a normal <code>~/.config/autostart</code> entry so the tuning comes back after a restart without opening FrameForge yourself. It starts hidden, applies Auto Mode, and stays out of the way. Turn this off to remove the entry.</p>
+            </div>
+            <label class="switch"><input type="checkbox" data-key="startWithLinux" /><span></span></label>
           </div>
           <div class="set-row">
             <div class="set-text">

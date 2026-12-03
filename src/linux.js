@@ -190,10 +190,12 @@ class LinuxEngine {
   scriptResult(r, via) {
     const out = String((r && r.stdout) || '');
     const failed = [...out.matchAll(/^FAIL (.+)$/gm)].map((m) => m[1].trim());
+    const optionalFailed = [...out.matchAll(/^FAIL-OPT (.+)$/gm)].map((m) => m[1].trim());
     if (failed.length) {
       return {
         ok: false,
         failed,
+        optionalFailed,
         script: null,
         partial: true,
         message: `The kernel refused ${failed.length === 1 ? 'one value' : `${failed.length} values`} (${failed.slice(0, 2).join(', ')}). The old values are saved: press Undo on the Linux page to put everything back.`,
@@ -203,7 +205,9 @@ class LinuxEngine {
       const said = String((r.stderr || r.stdout || '').trim()).split('\n')[0].slice(0, 180);
       return { ok: false, message: `${via === 'pkexec' ? 'The administrator prompt was dismissed' : 'The change was refused'}${said && !/^$/.test(said) ? `: ${said}` : '.'}` };
     }
-    return { ok: true, message: '' };
+    // Optional per-device values (extra drives, USB devices, SATA hosts) are allowed to refuse without
+    // failing the whole batch. The successful values are still recorded and can be undone.
+    return { ok: true, message: '', optionalFailed };
   }
 
   /** The shell that applies pairs of { path, value }, with a FAIL line per refused value. */
@@ -216,7 +220,7 @@ class LinuxEngine {
       if (!p || v == null) continue;
       const quote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
       // Only whitelisted paths and values reach this script; a refused write says FAIL so it is reported.
-      lines.push(`printf '%s\\n' ${quote(v)} > ${quote(this.map(p))} 2>/dev/null || echo "FAIL ${p}"`);
+      lines.push(`printf '%s\\n' ${quote(v)} > ${quote(this.map(p))} 2>/dev/null || echo "${e.optional ? 'FAIL-OPT' : 'FAIL'} ${p}"`);
     }
     return lines.join('\n');
   }
@@ -389,6 +393,228 @@ class LinuxEngine {
     });
 
     add({
+      id: 'thp_defrag',
+      cat: 'stutter',
+      name: 'No huge-page compaction stalls',
+      desc: '“madvise” keeps huge pages for the programs that ask for them, but the kernel can still compact memory synchronously when a huge page is requested — a pause that lands as a hitch. “defer” lets the kernel defer that work instead of freezing a frame for it. Games that use madvise still get their huge pages; the surprise stall is what goes away.',
+      what: ['/sys/kernel/mm/transparent_hugepage/defrag = defer (never is also accepted)'],
+      risk: 'safe',
+      async targets() {
+        const p = sys('kernel/mm/transparent_hugepage/defrag');
+        if (!self.exists(p)) return [];
+        return [{ path: p, value: 'defer', label: 'THP defrag', choice: true, okValues: ['defer', 'never'] }];
+      },
+    });
+
+    add({
+      id: 'vm_writeback',
+      cat: 'stutter',
+      name: 'Fewer writeback pauses',
+      desc: 'Linux pushes dirty pages to disk every five seconds by default. On a busy drive that becomes a small periodic pause, and on a slow drive it can become the one-second freeze players notice. Writing back less often and letting dirty pages live longer spreads that work out and keeps the game off the I/O path.',
+      what: ['/proc/sys/vm/dirty_writeback_centisecs = 1500 (15 s, never lowered)', '/proc/sys/vm/dirty_expire_centisecs = 3000 (30 s, never lowered)'],
+      risk: 'safe',
+      async targets() {
+        const out = [];
+        const wb = '/proc/sys/vm/dirty_writeback_centisecs';
+        const ex = '/proc/sys/vm/dirty_expire_centisecs';
+        if (self.exists(wb)) out.push({ path: wb, value: '1500', label: 'Writeback interval', compare: 'gte' });
+        if (self.exists(ex)) out.push({ path: ex, value: '3000', label: 'Dirty page lifetime', compare: 'gte' });
+        return out;
+      },
+    });
+
+    add({
+      id: 'vm_dirty_ratio',
+      cat: 'stutter',
+      name: 'Start flushing before the disk stalls',
+      desc: 'When too much dirty memory builds up, Linux has to stop a process and flush it all at once. Starting background writeback earlier and lowering the hard dirty limit makes that big flush much less likely, so a texture load or a save does not turn into a visible pause.',
+      what: ['/proc/sys/vm/dirty_background_ratio = 5 (never raised)', '/proc/sys/vm/dirty_ratio = 15 (never raised)'],
+      risk: 'safe',
+      async targets() {
+        const out = [];
+        const bg = '/proc/sys/vm/dirty_background_ratio';
+        const hard = '/proc/sys/vm/dirty_ratio';
+        if (self.exists(bg)) out.push({ path: bg, value: '5', label: 'Background dirty limit', compare: 'lte' });
+        if (self.exists(hard)) out.push({ path: hard, value: '15', label: 'Hard dirty limit', compare: 'lte' });
+        return out;
+      },
+    });
+
+    add({
+      id: 'vm_watermark',
+      cat: 'stutter',
+      name: 'No memory watermark spikes',
+      desc: 'The kernel can briefly boost its free-memory watermark, which makes kswapd and direct reclaim work harder just as a game asks for memory. Turning the boost off keeps reclaim steady instead of spiking in the middle of a scene.',
+      what: ['/proc/sys/vm/watermark_boost_factor = 0'],
+      risk: 'safe',
+      async targets() {
+        const p = '/proc/sys/vm/watermark_boost_factor';
+        if (!self.exists(p)) return [];
+        return [{ path: p, value: '0', label: 'Watermark boost', compare: 'lte' }];
+      },
+    });
+
+    add({
+      id: 'vm_compaction',
+      cat: 'stutter',
+      name: 'Quiet background compaction',
+      desc: 'Proactive memory compaction moves pages around in the background to make room for huge pages. That work is invisible until it competes with a frame, then it shows up as a stutter. Setting it to 0 leaves compaction to the moments that actually need it.',
+      what: ['/proc/sys/vm/compaction_proactiveness = 0'],
+      risk: 'safe',
+      async targets() {
+        const p = '/proc/sys/vm/compaction_proactiveness';
+        if (!self.exists(p)) return [];
+        return [{ path: p, value: '0', label: 'Proactive compaction', compare: 'lte' }];
+      },
+    });
+
+    add({
+      id: 'vm_stat_interval',
+      cat: 'stutter',
+      name: 'Less memory-stat housekeeping',
+      desc: 'The kernel refreshes its memory statistics every second by default. On a busy gaming PC those wake-ups are tiny, but they are another thing that can interrupt an otherwise steady frame. Ten seconds is plenty for a desktop and keeps the numbers accurate enough for FrameForge.',
+      what: ['/proc/sys/vm/stat_interval = 10 (never lowered)'],
+      risk: 'safe',
+      async targets() {
+        const p = '/proc/sys/vm/stat_interval';
+        if (!self.exists(p)) return [];
+        return [{ path: p, value: '10', label: 'Memory stat interval', compare: 'gte' }];
+      },
+    });
+
+    add({
+      id: 'vfs_cache_pressure',
+      cat: 'stutter',
+      name: 'Keep file caches in memory',
+      desc: 'The default cache pressure makes Linux reclaim directory and file metadata eagerly. A game reopening assets then has to ask the disk again. A lower pressure keeps that metadata warm, which removes a common source of small loading hitches.',
+      what: ['/proc/sys/vm/vfs_cache_pressure = 50 (never raised)'],
+      risk: 'safe',
+      async targets() {
+        const p = '/proc/sys/vm/vfs_cache_pressure';
+        if (!self.exists(p)) return [];
+        return [{ path: p, value: '50', label: 'VFS cache pressure', compare: 'lte' }];
+      },
+    });
+
+    add({
+      id: 'numa_balancing',
+      cat: 'stutter',
+      name: 'Stop NUMA page migration',
+      desc: 'On multi-chiplet Ryzen and multi-socket PCs, the kernel periodically scans memory and moves pages between NUMA nodes. A game thread can be migrated with its memory, which shows up as a hitch. Turning the automatic balancing off keeps the game where it started.',
+      what: ['/proc/sys/kernel/numa_balancing = 0'],
+      risk: 'caution',
+      riskNote: 'Changes a system default',
+      async targets() {
+        const p = '/proc/sys/kernel/numa_balancing';
+        if (!self.exists(p)) return [];
+        return [{ path: p, value: '0', label: 'NUMA balancing', compare: 'lte' }];
+      },
+    });
+
+    add({
+      id: 'ksm_off',
+      cat: 'stutter',
+      name: 'Stop KSM memory scanning',
+      desc: 'Kernel Samepage Merging scans memory and merges identical pages. It saves RAM on servers and virtual machines, but the scanning steals CPU time and can wake a core at the wrong moment. A gaming desktop does not need it.',
+      what: ['/sys/kernel/mm/ksm/run = 0'],
+      risk: 'caution',
+      riskNote: 'Changes a system default',
+      async targets() {
+        const p = sys('kernel/mm/ksm/run');
+        if (!self.exists(p)) return [];
+        return [{ path: p, value: '0', label: 'KSM scanner' }];
+      },
+    });
+
+    add({
+      id: 'usb_autosuspend',
+      cat: 'stutter',
+      name: 'USB devices stay awake',
+      desc: 'USB autosuspend parks keyboards, mice, headsets, controllers and audio interfaces when they look idle. Waking them takes a moment, and a burst of input or audio can arrive just as the device is coming back. Keeping real USB devices on removes that wake-up from the input path.',
+      what: ['/sys/bus/usb/devices/*/power/control = on (real devices, not root hubs)'],
+      risk: 'caution',
+      riskNote: 'Uses a little more power',
+      async targets() {
+        const out = [];
+        for (const dev of self.list(sys('bus/usb/devices'))) {
+          if (/^usb\d+$/.test(dev)) continue; // root hubs are not input or audio devices
+          if (!self.exists(sys(`bus/usb/devices/${dev}/idVendor`))) continue;
+          const p = sys(`bus/usb/devices/${dev}/power/control`);
+          if (!self.exists(p)) continue;
+          out.push({ path: p, value: 'on', label: `USB ${dev} power`, optional: true });
+        }
+        return out;
+      },
+    });
+
+    add({
+      id: 'storage_latency',
+      cat: 'storage',
+      name: 'Storage queue off the critical path',
+      desc: 'Every block device keeps statistics and merges requests by default. On an SSD those jobs add latency without improving throughput. Turning the statistics and entropy flag off, disabling request merging and keeping completions on the same CPU shortens the path a game’s asset read takes.',
+      what: ['/sys/block/*/queue/add_random = 0', '/sys/block/*/queue/iostats = 0', '/sys/block/*/queue/nomerges = 2', '/sys/block/*/queue/rq_affinity = 1 or 2'],
+      risk: 'safe',
+      async targets() {
+        const out = [];
+        for (const d of self.ioDevices()) {
+          const q = d.base;
+          const rotational = trim(self.read(`${q}/rotational`)) === '1';
+          const add = (file, value, label, compare) => {
+            const p = `${q}/${file}`;
+            if (!self.exists(p)) return;
+            const target = { path: p, value, label: `${d.name} ${label}`, optional: true };
+            if (compare) target.compare = compare;
+            out.push(target);
+          };
+          add('add_random', '0', 'entropy flag');
+          add('iostats', '0', 'I/O statistics');
+          // Turning merging off helps SSD latency; on a spinning disk it costs sequential throughput.
+          if (!rotational) add('nomerges', '2', 'request merging');
+          add('rq_affinity', '1', 'completion CPU', 'gte');
+        }
+        return out;
+      },
+    });
+
+    add({
+      id: 'sata_lpm',
+      cat: 'storage',
+      name: 'SATA links stay awake',
+      desc: 'SATA link power management puts the drive link into a low-power state between accesses. The drive has to wake the link before it can answer, which adds a delay to the first read of a level or a save. “max_performance” keeps the link ready; it is a little warmer and uses a little more power.',
+      what: ['/sys/class/scsi_host/host*/link_power_management_policy = max_performance'],
+      risk: 'caution',
+      riskNote: 'Runs a little warmer',
+      async targets() {
+        const out = [];
+        for (const host of self.list(sys('class/scsi_host'))) {
+          const p = sys(`class/scsi_host/${host}/link_power_management_policy`);
+          if (!self.exists(p)) continue;
+          out.push({ path: p, value: 'max_performance', label: `${host} SATA link power`, choice: true, optional: true });
+        }
+        return out;
+      },
+    });
+
+    add({
+      id: 'net_latency',
+      cat: 'network',
+      name: 'Steadier online-game packets',
+      desc: 'A bigger network backlog absorbs a burst of packets instead of dropping them. Disabling slow-start-after-idle stops a connection from ramping up again after a quiet moment, and TCP Fast Open saves a round trip when a game reconnects. None of this touches UDP game traffic directly, but it keeps everything around it from causing a lag spike.',
+      what: ['/proc/sys/net/core/netdev_max_backlog = 16384', '/proc/sys/net/ipv4/tcp_slow_start_after_idle = 0', '/proc/sys/net/ipv4/tcp_fastopen = 3'],
+      risk: 'safe',
+      async targets() {
+        const out = [];
+        const backlog = '/proc/sys/net/core/netdev_max_backlog';
+        const idle = '/proc/sys/net/ipv4/tcp_slow_start_after_idle';
+        const fastopen = '/proc/sys/net/ipv4/tcp_fastopen';
+        if (self.exists(backlog)) out.push({ path: backlog, value: '16384', label: 'Network backlog', compare: 'gte' });
+        if (self.exists(idle)) out.push({ path: idle, value: '0', label: 'Slow start after idle' });
+        if (self.exists(fastopen)) out.push({ path: fastopen, value: '3', label: 'TCP Fast Open' });
+        return out;
+      },
+    });
+
+    add({
       id: 'io_scheduler',
       cat: 'storage',
       name: 'Fast-drive I/O scheduler',
@@ -414,6 +640,7 @@ class LinuxEngine {
       desc: 'The AMD driver’s default power level lets the GPU drop clocks to save power. “high” keeps it at its performance level, so the card is already awake when a frame needs it. It runs hotter and louder; Undo puts it back to “auto”.',
       what: ['/sys/class/drm/card*/device/power_dpm_force_performance_level = high'],
       risk: 'caution',
+      riskNote: 'Runs hotter and louder',
       async targets() {
         const out = [];
         for (const dev of self.amdCards()) {
@@ -432,6 +659,7 @@ class LinuxEngine {
       desc: 'PCIe power saving lets the link between the CPU and the graphics card drop to a slower state when idle, then wake up when a frame arrives — a small but real source of stutter. “performance” keeps the link at full speed.',
       what: ['/sys/module/pcie_aspm/parameters/policy = performance'],
       risk: 'caution',
+      riskNote: 'Uses a little more power',
       async targets() {
         const p = sys('module/pcie_aspm/parameters/policy');
         const raw = trim(self.read(p));
@@ -532,6 +760,7 @@ class LinuxEngine {
 
   categories() {
     return [
+      { id: 'stutter', name: '1-second hitches', blurb: 'Kernel-side work that can land as a one-second freeze — writeback, memory compaction, device wake-ups and scans. It cannot fix shader stutter, a game bug or a driver problem; the Smoothness card covers those.' },
       { id: 'cpu', name: 'Processor', blurb: 'Keep the CPU at full speed instead of napping between frames.' },
       { id: 'gpu', name: 'Graphics', blurb: 'Full clocks for the card and its link to the processor.' },
       { id: 'memory', name: 'Memory', blurb: 'Virtual memory that suits games, and especially Proton.' },
@@ -546,7 +775,8 @@ class LinuxEngine {
 
   /** Does this target already hold the wanted value? Used by both reading and applying, so they agree. */
   valueOk(t, current) {
-    if (t.okValues != null) return t.okValues.includes(current || '');
+    if (current == null || current === '') return false; // an unreadable value is never "already on"
+    if (t.okValues != null) return t.okValues.includes(current);
     if (t.compare === 'gte') return Number(current) >= Number(t.value);
     if (t.compare === 'lte') return Number(current) <= Number(t.value);
     return same(current, t.value);
@@ -608,7 +838,7 @@ class LinuxEngine {
         if (this.valueOk(t, current)) continue;
         needed = true;
         entries.push({ path: t.path, value: t.value, label: t.label || tw.name, prev: known.has(t.path) ? known.get(t.path) : current });
-        writes.push({ path: t.path, value: t.value });
+        writes.push({ path: t.path, value: t.value, optional: !!t.optional });
       }
       if (!needed) {
         skipped.push({ id: tw.id, because: 'on' });
@@ -622,9 +852,18 @@ class LinuxEngine {
     // Tool tweaks that need root (NVIDIA persistence) run inside the same script as the kernel values, so
     // a whole batch is still one password prompt.
     const elevatedCmds = saved.filter((s) => s.tw.cmd && s.tw.applyCmd).map((s) => s.tw.applyCmd);
+    const unavailable = skipped.filter((s) => s.because === 'unavailable').length;
+    const checked = picked.length - unavailable;
     if (!writes.length && !elevatedCmds.length && allSkipped) {
-      const unavailable = skipped.every((s) => s.because === 'unavailable');
-      return { ok: true, message: unavailable ? 'These settings are not available on this PC.' : 'Already applied.', skipped };
+      if (!checked) return { ok: true, checked: 0, applied: 0, already: 0, message: 'These settings are not available on this PC.', skipped };
+      return {
+        ok: true,
+        checked,
+        applied: 0,
+        already: checked,
+        message: `Checked all ${checked} available Linux gaming settings — every value is already exactly right.`,
+        skipped,
+      };
     }
 
     // Save the old values before anything is written. If the kernel refuses part of a batch, every value
@@ -646,15 +885,34 @@ class LinuxEngine {
       scripted = this.writeScript([...uniq.values()], pre);
       if (elevatedCmds.length) scripted += `\n${elevatedCmds.join('\n')}`;
       const r = await this.privileged(scripted, 'the Linux gaming tweaks');
-      if (!r.ok) return { ...r, skipped };
+      const failedPaths = new Set([...(r.failed || []), ...(r.optionalFailed || [])]);
+      // A dismissed prompt or a shell-level failure with no per-value FAIL line means nothing can be
+      // trusted; a per-value failure still leaves every other value applied and recordable.
+      if (!r.ok && !failedPaths.size) return { ...r, skipped };
+      if (r.optionalFailed && r.optionalFailed.length) {
+        this.step('linux_optional_refused', 'Optional values', 'warn', `${r.optionalFailed.length} optional device value${r.optionalFailed.length === 1 ? ' was' : 's were'} refused — the rest is applied.`);
+      }
+      this._blockedPaths = failedPaths;
+      this._optionalPaths = new Set(r.optionalFailed || []);
+      this._scriptFailed = !r.ok;
     }
 
-    // The writes worked: record each change with the values that were saved before it, not by reading the
-    // new value back as if it were the old one. A tool tweak that refused is a failure, never a success.
+    // Record every value that really changed, even when another value in the same script was refused.
+    // A tool tweak that refused is a failure, never a success.
     const applied = [];
     const failed = [];
+    const refusedOptional = this._blockedPaths || new Set();
+    const optionalPaths = this._optionalPaths || new Set();
+    const scriptFailed = !!this._scriptFailed;
+    this._blockedPaths = null;
+    this._optionalPaths = null;
+    this._scriptFailed = null;
     for (const s of saved) {
       if (s.tw.cmd) {
+        if (scriptFailed && s.tw.applyCmd) {
+          failed.push(s.tw.name);
+          continue;
+        }
         let ok = true;
         let message = '';
         if (!s.tw.applyCmd) {
@@ -672,7 +930,23 @@ class LinuxEngine {
         this.recordChange(s.tw, [`${s.tw.name}: ${s.prev || 'off'} → ${now.value || 'on'}`]);
         continue;
       }
-      const details = s.entries
+      const kept = s.entries.filter((e) => !refusedOptional.has(e.path));
+      const lost = s.entries.filter((e) => refusedOptional.has(e.path));
+      if (!kept.length) {
+        // Every value this tweak tried to change was refused; it is not "applied".
+        if (lost.every((e) => optionalPaths.has(e.path))) skipped.push({ id: s.tw.id, because: 'refused' });
+        else failed.push(s.tw.name);
+        if (this.backup) this.backup.remove(s.tw.id);
+        continue;
+      }
+      if (lost.some((e) => !optionalPaths.has(e.path))) failed.push(s.tw.name);
+      if (refusedOptional.size) {
+        // Keep Undo to the values that really changed; a refused value is still at its old setting.
+        const entries = [];
+        for (const e of kept) if (!entries.some((x) => x.path === e.path)) entries.push({ path: e.path, prev: e.prev, label: e.label });
+        if (this.backup) this.backup.put(s.tw.id, { kind: 'linux', entries, at: Date.now() });
+      }
+      const details = kept
         .filter((e) => e.value != null)
         .map((e) => `${e.label || e.path}: ${e.prev == null || e.prev === '' ? 'unknown' : e.prev} → ${e.value}`);
       applied.push(s.tw.name);
@@ -680,20 +954,30 @@ class LinuxEngine {
     }
 
     this._checks.at = 0;
-    if (failed.length) {
+    if (failed.length || scriptFailed) {
+      const names = [...new Set(failed)];
       return {
         ok: false,
-        failed,
+        partial: true,
+        failed: names,
         script: scripted,
         skipped,
-        message: `${failed.join(', ')} could not be applied by the tool that owns ${failed.length === 1 ? 'it' : 'them'}. ${applied.length ? `${applied.length} other setting${applied.length === 1 ? ' was' : 's were'} applied and can be undone from the Linux page.` : 'Nothing was changed.'}`,
+        checked,
+        applied: applied.length,
+        message: `${names.length ? names.join(', ') : 'Some values'} could not be written. ${applied.length ? `${applied.length} setting${applied.length === 1 ? ' was' : 's were'} applied and can be undone from the Linux page.` : 'Nothing was changed.'}`,
       };
     }
     const done = applied;
+    const refused = skipped.filter((s) => s.because === 'refused').length;
+    const already = Math.max(0, checked - done.length - refused);
+    const shown = done.length > 3 ? `${done.slice(0, 3).join(', ')} and ${done.length - 3} more` : done.join(', ');
+    const optionalNote = refusedOptional.size ? ` ${refusedOptional.size} optional device value${refusedOptional.size === 1 ? ' was' : 's were'} refused; the rest are in place.` : '';
     const message = done.length
-      ? `${done.length} Linux tweak${done.length === 1 ? '' : 's'} applied: ${done.join(', ')}.`
-      : 'Nothing needed changing.';
-    return { ok: true, message, script: scripted, skipped };
+      ? `${done.length} Linux tweak${done.length === 1 ? '' : 's'} applied, ${already} already correct (${checked} checked). ${shown}.${optionalNote}`
+      : refusedOptional.size
+        ? `Checked all ${checked} available Linux gaming settings — ${refusedOptional.size} optional device value${refusedOptional.size === 1 ? ' was' : 's were'} refused; every other value is in place.`
+        : `Checked all ${checked} available Linux gaming settings — every value is already exactly right.`;
+    return { ok: true, message, script: scripted, skipped, checked, applied: done.length, already };
   }
 
   async revert(ids) {
@@ -764,6 +1048,7 @@ class LinuxEngine {
         desc: t.desc,
         what: t.what,
         risk: t.risk,
+        riskNote: t.riskNote,
         available: t.state.available,
         on: t.state.on,
         value: t.state.value,
@@ -801,6 +1086,9 @@ class LinuxEngine {
     fixable('thp_madvise', 'Huge pages can cause sudden stutters', 'Transparent Huge Pages are set to “always”, which lets the kernel compact memory in the middle of a frame.', ['transparent_hugepage/enabled is always']);
     fixable('amd_dpm', 'Your AMD graphics card is allowed to downclock', 'The card’s performance level is “auto”. “high” keeps it awake for steadier frames.', ['power_dpm_force_performance_level is not high']);
     fixable('pcie_aspm', 'The PCIe link is allowed to sleep', 'Power saving on the graphics card link adds wake-up latency to frames.', ['PCIe ASPM is not performance']);
+    fixable('thp_defrag', 'Huge-page defrag can freeze a frame', 'The kernel may compact memory synchronously when a huge page is requested. “defer” keeps the huge pages without the mid-frame stall.', ['transparent_hugepage/defrag is not defer or never']);
+    fixable('vm_writeback', 'Writeback is still aggressive', 'Dirty pages are being flushed to disk frequently. Spreading that work out removes a common periodic pause.', ['vm.dirty_writeback_centisecs is below 1500']);
+    fixable('storage_latency', 'The storage queue still carries debug overhead', 'Block-device statistics, entropy flags and request merging add latency to game asset reads on an SSD.', ['block queue still has iostats/add_random/merges on']);
 
     const tools = await this.tools();
     const gameMode = tools.find((t) => t.id === 'gamemoderun');
@@ -1676,6 +1964,71 @@ class LinuxCleaner {
   }
 }
 
+/** Every available tweak, including the ones already on: Optimize verifies the whole catalogue. */
+function autoTweakIds(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((t) => t && t.state && t.state.available)
+    .map((t) => t.id);
+}
+
+/** The standard XDG autostart entry. --hidden means it tunes without opening a window over the desktop. */
+function autostartDesktop(execPath) {
+  const escaped = String(execPath || '').replace(/(["\\$`])/g, '\\$1');
+  return [
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=FrameForge Auto Mode',
+    'Comment=Re-apply the saved Linux gaming tuning when you sign in',
+    `Exec="${escaped}" --hidden`,
+    'Terminal=false',
+    'NoDisplay=true',
+    'X-GNOME-Autostart-enabled=true',
+    'X-FrameForge-Autostart=true',
+    '',
+  ].join('\n');
+}
+
+/** Install or remove FrameForge's own ~/.config/autostart entry. Never touches a file we did not write. */
+async function setLinuxAutostart(on, { home = os.homedir(), execPath = process.env.APPIMAGE || process.execPath } = {}) {
+  const dir = path.join(home, '.config/autostart');
+  const file = path.join(dir, 'frameforge.desktop');
+  if (!on) {
+    try {
+      const old = fs.readFileSync(file, 'utf8');
+      if (old.includes('X-FrameForge-Autostart=true')) fs.unlinkSync(file);
+    } catch {}
+    return { ok: true, path: file, removed: true };
+  }
+  if (!execPath) return { ok: false, message: 'FrameForge could not work out its own launch path.' };
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, autostartDesktop(execPath), { mode: 0o644 });
+    return { ok: true, path: file };
+  } catch (e) {
+    return { ok: false, message: `Could not add FrameForge to your sign-in apps (${String(e.message || e)}).` };
+  }
+}
+
+/** Restart a Linux PC, normally through logind, with one privileged fallback if it refuses. */
+async function requestLinuxRestart({ runner = run, elevate = null } = {}) {
+  try {
+    const direct = await runner('systemctl', ['reboot'], { timeout: 10000 });
+    if (direct && direct.code === 0) return { ok: true, via: 'systemctl' };
+    if (!elevate) {
+      return {
+        ok: false,
+        message: 'The system refused the restart. Use the power menu to restart, then open FrameForge again.',
+      };
+    }
+    const help = await elevate('systemctl reboot || reboot', 'restarting this PC');
+    return help && help.ok
+      ? { ok: true, via: 'elevated' }
+      : { ok: false, message: (help && help.message) || 'The system refused the restart. Use the power menu to restart, then open FrameForge again.' };
+  } catch (e) {
+    return { ok: false, message: String((e && e.message) || e) || 'The system refused the restart. Use the power menu to restart, then open FrameForge again.' };
+  }
+}
+
 module.exports = {
   LinuxEngine,
   LinuxSensors,
@@ -1688,6 +2041,10 @@ module.exports = {
   safePath,
   safeValue,
   readProc,
+  autoTweakIds,
+  autostartDesktop,
+  setLinuxAutostart,
+  requestLinuxRestart,
   dirSize,
   vendorOf,
   isIntegrated,

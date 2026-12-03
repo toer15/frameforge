@@ -208,7 +208,10 @@ ff.onDone(async (d) => {
     if (!d.quiet) {
       if (d.kept) toast('Auto Mode is off. Your changes are still active — they’re listed on the Linux page.', 6000);
       else if (d.ok === false) toast(d.message || 'Some Linux values could not be applied. The Linux page shows what happened, and Undo all is there.', 9000);
-      else if (d.on) toast('Auto Mode is on. This PC is tuned for maximum Linux gaming.', 6000);
+      else if (d.on) {
+        const counts = d.checked ? ` ${d.applied ? `${d.applied} changed of ${d.checked} checked.` : `All ${d.checked} checked.`}` : '';
+        toast(d.restartRecommended ? `Auto Mode is on. This PC is tuned for maximum Linux gaming.${counts} Restart when convenient.` : `Auto Mode is on. This PC is tuned for maximum Linux gaming.${counts}`, 6000);
+      }
       else toast('Every Linux value FrameForge changed is back how it was.', 6000);
     }
     return;
@@ -1293,9 +1296,12 @@ ff.fix.onRestart((r) => {
   $('#rsLeft').textContent = r.left;
   $('#rsArc').style.strokeDashoffset = RS_C * (1 - r.left / r.total);
   $('#rsTitle').textContent = r.bios ? `Restarting into the BIOS in ${r.left} s` : `Restarting your PC in ${r.left} s`;
+  const onLinux = !!(r.linux || document.body.classList.contains('linux'));
   $('#rsText').textContent = r.bios
     ? 'Your PC restarts straight into the BIOS — no key tapping. Change the one setting from the steps (take a photo of them now), press F10 to save, and FrameForge checks the RAM speed when Windows is back.'
-    : `${r.reason}. FrameForge opens again by itself afterwards and checks that everything worked.`;
+    : onLinux
+      ? `${r.reason}. Save anything you have open — this PC reboots, and FrameForge re-applies the saved tuning when it next opens with Auto Mode on.`
+      : `${r.reason}. FrameForge opens again by itself afterwards and checks that everything worked.`;
 });
 $('#rsCancel').onclick = () => ff.fix.cancelRestart();
 $('#rsNow').onclick = () => ff.fix.restartNow();
@@ -1920,7 +1926,7 @@ function renderLinuxTweaks(L) {
   const items = L.tweaks || [];
   $('#lxTweakCount').textContent = `${items.filter((t) => t.on).length} of ${items.filter((t) => t.available).length} available on`;
   const row = (t) => {
-    const risk = t.risk === 'caution' ? '<span class="tag no">Runs hotter</span>' : '';
+    const risk = t.risk === 'caution' ? `<span class="tag no">${esc(t.riskNote || 'Changes a hardware default')}</span>` : '';
     const missing = t.available ? '' : '<span class="tag">Not on this PC</span>';
     const current = t.available
       ? `${t.on ? (t.byFrameForge ? 'On — set by FrameForge' : 'On — already set on this PC') : 'Off — now'}: ${esc(String(t.value || '').replace(/,/g, ' · ') || 'unknown')}`
@@ -2080,13 +2086,29 @@ function renderLinuxState(L) {
   const state = $('#lxState');
   if (rights === 'none') {
     state.textContent = 'Read-only: no administrator prompt is available. Install polkit (pkexec) or start FrameForge with sudo, then press Refresh.';
+  } else if (L.active && L.active >= L.available) {
+    state.textContent = `All ${L.available} settings this PC offers are applied. ${L.auto ? 'Auto Mode is on — they stay until you undo them.' : 'Auto Mode is off — they stay until you undo them.'}`;
   } else if (L.active) {
-    state.textContent = `${L.active} of ${L.available} available tweaks are on. ${L.auto ? 'Auto Mode is on.' : 'Auto Mode is off — the changes stay until you undo them.'}`;
+    state.textContent = `${L.active} of ${L.available} available tweaks are on. ${L.auto ? 'Auto Mode is on; Optimize checks and applies the rest.' : 'Auto Mode is off — the changes stay until you undo them.'}`;
   } else {
     state.textContent = 'Nothing changed yet. “Optimize for gaming” turns on every recommended tweak in one go.';
   }
   const rightsLine = { root: 'Running with administrator rights.', pkexec: 'Ready — one password prompt applies everything.', sudo: 'Ready — passwordless sudo is set up.', none: 'No way to get administrator rights was found.' }[rights] || '';
   if (rightsLine) state.textContent += ` ${rightsLine}`;
+  // The Restart PC button appears after Optimize has run (Auto Mode on and at least one setting applied).
+  // A restart is optional — the values are live now — but it gives firmware and drivers a clean start, and
+  // Auto Mode puts the tuning back when FrameForge next opens.
+  const done = !!(L.auto && L.active > 0);
+  const restart = $('#lxRestart');
+  if (restart) {
+    restart.classList.toggle('hidden', !done);
+    restart.disabled = lxBusy;
+    restart.title = !done
+      ? ''
+      : L.active >= L.available
+        ? 'Restart when convenient. The values are already live; FrameForge re-applies them when it next opens with Auto Mode on.'
+        : `${L.active} of ${L.available} settings are on; some optional device values were refused. Restart when convenient — the rest is already live.`;
+  }
   renderLinuxRig(L.rig);
   renderLinuxTweaks(L);
   renderLinuxChecks(L);
@@ -2149,8 +2171,10 @@ async function lxRunAuto(on) {
   if ($('#lxLog')) $('#lxLog').innerHTML = '';
   const opt = $('#lxOptimize');
   const undo = $('#lxUndo');
+  const restart = $('#lxRestart');
   if (opt) opt.disabled = true;
   if (undo) undo.disabled = true;
+  if (restart) restart.disabled = true;
   lxStep({ name: on ? 'Asking for permission…' : 'Putting everything back…', status: 'running', message: '' });
   try {
     const r = await ff.linux.auto(on);
@@ -2164,6 +2188,7 @@ async function lxRunAuto(on) {
     lxBusy = false;
     if (opt) opt.disabled = false;
     if (undo) undo.disabled = false;
+    if (restart) restart.disabled = false;
     await refreshLinux();
     await refreshChanges();
     renderSettings();
@@ -2227,6 +2252,10 @@ async function lxCleanCaches() {
 
 function initLinuxPage() {
   $('#lxOptimize').onclick = () => lxRunAuto(true);
+  $('#lxRestart').onclick = () => {
+    if (lxBusy) return void toast('Wait for the current change to finish before restarting.');
+    ff.restartPc();
+  };
   $('#lxUndo').onclick = lxAskUndo;
   $('#lxUndoAll').onclick = lxAskUndo;
   $('#lxRefresh').onclick = () => refreshLinux();

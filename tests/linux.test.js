@@ -19,6 +19,10 @@ const {
   safePath,
   safeValue,
   readProc,
+  autoTweakIds,
+  autostartDesktop,
+  setLinuxAutostart,
+  requestLinuxRestart,
 } = require('../src/linux');
 
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ff-linux-'));
@@ -64,19 +68,44 @@ function fakeSystem() {
   }
   put(root, `${cpu}/cpufreq/boost`, '1\n');
   put(root, 'sys/kernel/mm/transparent_hugepage/enabled', 'always [madvise] never\n');
+  put(root, 'sys/kernel/mm/transparent_hugepage/defrag', 'always defer defer+madvise [madvise] never\n');
+  put(root, 'sys/kernel/mm/ksm/run', '0\n');
   put(root, 'sys/block/nvme0n1/queue/scheduler', 'none [mq-deadline] kyber bfq\n');
   put(root, 'sys/block/nvme0n1/queue/rotational', '0\n');
+  put(root, 'sys/block/nvme0n1/queue/add_random', '1\n');
+  put(root, 'sys/block/nvme0n1/queue/iostats', '1\n');
+  put(root, 'sys/block/nvme0n1/queue/nomerges', '0\n');
+  put(root, 'sys/block/nvme0n1/queue/rq_affinity', '0\n');
   put(root, 'sys/block/sda/queue/scheduler', '[mq-deadline] none\n');
   put(root, 'sys/block/sda/queue/rotational', '1\n');
+  put(root, 'sys/block/sda/queue/add_random', '1\n');
+  put(root, 'sys/block/sda/queue/iostats', '1\n');
+  put(root, 'sys/block/sda/queue/nomerges', '0\n');
+  put(root, 'sys/block/sda/queue/rq_affinity', '0\n');
+  put(root, 'sys/class/scsi_host/host0/link_power_management_policy', 'med_power_with_dipm\n');
+  put(root, 'sys/bus/usb/devices/1-1/idVendor', '046d\n');
+  put(root, 'sys/bus/usb/devices/1-1/power/control', 'auto\n');
   put(root, 'sys/block/loop0/queue/scheduler', 'none [mq-deadline]\n');
   put(root, 'sys/module/pcie_aspm/parameters/policy', '[default] performance powersave\n');
   put(root, 'proc/sys/vm/swappiness', '60\n');
   put(root, 'proc/sys/vm/max_map_count', '65530\n');
+  put(root, 'proc/sys/vm/dirty_writeback_centisecs', '500\n');
+  put(root, 'proc/sys/vm/dirty_expire_centisecs', '3000\n');
+  put(root, 'proc/sys/vm/dirty_background_ratio', '10\n');
+  put(root, 'proc/sys/vm/dirty_ratio', '20\n');
+  put(root, 'proc/sys/vm/watermark_boost_factor', '15000\n');
+  put(root, 'proc/sys/vm/compaction_proactiveness', '20\n');
+  put(root, 'proc/sys/vm/stat_interval', '1\n');
+  put(root, 'proc/sys/vm/vfs_cache_pressure', '100\n');
+  put(root, 'proc/sys/kernel/numa_balancing', '1\n');
   put(root, 'proc/sys/kernel/nmi_watchdog', '1\n');
   put(root, 'proc/sys/kernel/osrelease', '6.8.0-test\n');
   put(root, 'proc/sys/net/ipv4/tcp_available_congestion_control', 'cubic bbr\n');
   put(root, 'proc/sys/net/ipv4/tcp_congestion_control', 'cubic\n');
   put(root, 'proc/sys/net/core/default_qdisc', 'fq_codel\n');
+  put(root, 'proc/sys/net/core/netdev_max_backlog', '1000\n');
+  put(root, 'proc/sys/net/ipv4/tcp_slow_start_after_idle', '1\n');
+  put(root, 'proc/sys/net/ipv4/tcp_fastopen', '1\n');
   put(root, 'proc/meminfo', 'MemTotal:       32768000 kB\nMemFree: 1000 kB\n');
   put(root, 'proc/cpuinfo', 'processor : 0\nvendor_id : AuthenticAMD\nmodel name : AMD Ryzen 7 7800X3D 8-Core Processor\ncpu MHz : 4200.000\nphysical id : 0\ncore id : 0\nprocessor : 1\nphysical id : 0\ncore id : 1\n');
   return root;
@@ -93,8 +122,10 @@ function engineFor(system, extra = {}) {
     elevate: async (script) => {
       elevated.push(script);
       try {
-        execFileSync('/bin/sh', ['-c', script], { stdio: 'pipe' });
-        return { ok: true, message: '' };
+        const out = execFileSync('/bin/sh', ['-c', script], { stdio: 'pipe', encoding: 'utf8' });
+        const failed = [...String(out).matchAll(/^FAIL (.+)$/gm)].map((m) => m[1].trim());
+        const optionalFailed = [...String(out).matchAll(/^FAIL-OPT (.+)$/gm)].map((m) => m[1].trim());
+        return { ok: !failed.length, message: failed.length ? 'refused' : '', failed, optionalFailed };
       } catch (e) {
         return { ok: false, message: String(e.message) };
       }
@@ -120,6 +151,10 @@ test('sysfs choice lists and the write whitelist', () => {
   assert.equal(safeValue('a\nb'), null);
   assert.equal(safeValue("'; rm -rf / #"), null);
   assert.equal(safeValue(''), null);
+
+  const { engine } = engineFor(fakeSystem());
+  assert.equal(engine.valueOk({ compare: 'lte', value: '10' }, null), false, 'an unreadable value is never already on');
+  assert.equal(engine.valueOk({ compare: 'lte', value: '10' }, ''), false, 'an empty value is never already on');
 });
 
 test('Linux: reads the real state of every tweak from a machine', async () => {
@@ -138,8 +173,9 @@ test('Linux: reads the real state of every tweak from a machine', async () => {
   assert.equal(by.thp_madvise.on, true, 'madvise is already a good value');
   assert.equal(by.cpu_boost.on, true, 'boost is already on');
   assert.equal(by.kernel_nmi.on, false);
+  assert.equal(by.ksm_off.on, true, 'the sandbox KSM scanner is already off');
   assert.deepEqual(by.cpu_governor.rows.map((r) => r.current).sort(), ['powersave', 'powersave']);
-  assert.equal(state.active, 2, 'boost and transparent huge pages are already where they should be');
+  assert.equal(state.active, 3, 'boost, transparent huge pages and the idle KSM scanner are already where they should be');
 });
 
 test('Linux: applying many tweaks uses one password prompt, writes every value, and undo restores the originals', async () => {
@@ -171,7 +207,7 @@ test('Linux: applying many tweaks uses one password prompt, writes every value, 
   // Applying again changes nothing and keeps the oldest saved values.
   const again = await engine.apply(['cpu_governor']);
   assert.equal(again.ok, true);
-  assert.equal(again.message, 'Already applied.');
+  assert.match(again.message, /Checked all 1 available Linux gaming settings .* already exactly right/);
   assert.equal(elevated.length, 1, 'no second prompt for an already-applied tweak');
 
   const undo = await engine.revert(['cpu_governor', 'cpu_epp', 'vm_max_map_count', 'vm_swappiness', 'io_scheduler', 'kernel_nmi']);
@@ -393,8 +429,8 @@ test('Linux: the tuning plan is honest about what this PC supports', async () =>
     const t = state.tweaks.find((x) => x.id === id);
     assert.equal(t.available, false, `${id} is not offered on a PC without it`);
   }
-  assert.equal(state.categories.length, 7);
-  assert.ok(state.available >= 8);
+  assert.equal(state.categories.length, 8);
+  assert.ok(state.available >= 20);
 });
 
 test('Linux: the change log keeps the real before → after values', async () => {
@@ -414,6 +450,134 @@ test('Linux: a drive already on the right scheduler stays available and on', asy
   const io = (await engine.state()).tweaks.find((t) => t.id === 'io_scheduler');
   assert.equal(io.available, true, 'the tweak is still offered after it was applied');
   assert.equal(io.on, true, 'the drive really is on the wanted scheduler');
+});
+
+test('Linux: Optimize targets every available setting, even the ones already on', () => {
+  const list = [
+    { id: 'off', state: { available: true, on: false } },
+    { id: 'on', state: { available: true, on: true } },
+    { id: 'missing', state: { available: false, on: false } },
+    null,
+  ];
+  assert.deepEqual(autoTweakIds(list), ['off', 'on']);
+  assert.deepEqual(autoTweakIds(null), []);
+});
+
+test('Linux: a refused optional device value does not abort the rest of the batch', async () => {
+  const system = fakeSystem();
+  // Add a directory where the sysfs file should be: writing it fails exactly like a read-only queue knob.
+  const ro = path.join(system, 'sys/block/nvme0n1/queue/add_random');
+  fs.rmSync(ro);
+  fs.mkdirSync(ro);
+  const { engine, stores } = engineFor(system);
+  const r = await engine.apply(['storage_latency']);
+  assert.equal(r.ok, true, r.message);
+  assert.match(r.message, /optional device value/);
+  assert.equal(r.applied, 1, 'the rest of the storage tweak is still applied');
+  const backup = stores.backups.get('storage_latency');
+  assert.ok(backup, 'the values that did change are saved for Undo');
+  assert.ok(backup.entries.every((e) => !e.path.endsWith('nvme0n1/queue/add_random')), 'the refused path is not recorded as changed');
+  const after = await engine.state();
+  assert.equal(after.tweaks.find((t) => t.id === 'storage_latency').on, false, 'the tweak is honestly off while one target is still old');
+});
+
+test('Linux: a normal refused write still records every value that did change', async () => {
+  const system = fakeSystem();
+  // swappiness is a core setting; make its target a directory so the write is refused.
+  const sw = path.join(system, 'proc/sys/vm/swappiness');
+  fs.rmSync(sw);
+  fs.mkdirSync(sw);
+  const { engine, stores } = engineFor(system);
+  const r = await engine.apply(['vm_swappiness', 'kernel_nmi']);
+  assert.equal(r.ok, false, 'a refused core value is still reported');
+  assert.equal(r.partial, true);
+  assert.deepEqual(r.failed, ['Keep games out of swap']);
+  assert.equal(r.applied, 1, 'the other value that did change is counted');
+  assert.ok(stores.changeMap.get('kernel_nmi'), 'the successful value is in the change list');
+  assert.equal(stores.changeMap.has('vm_swappiness'), false, 'the refused value is not recorded as applied');
+  assert.ok(stores.backups.get('kernel_nmi'), 'the successful value has an exact Undo');
+});
+
+test('Linux: the sign-in entry uses --hidden and only removes a file FrameForge wrote', async () => {
+  const home = temp();
+  const desktop = autostartDesktop('/opt/FrameForge/frameforge');
+  assert.match(desktop, /Exec="\/opt\/FrameForge\/frameforge" --hidden/);
+  assert.match(desktop, /X-FrameForge-Autostart=true/);
+
+  const on = await setLinuxAutostart(true, { home, execPath: '/opt/FrameForge/frameforge' });
+  assert.equal(on.ok, true, on.message);
+  const file = path.join(home, '.config/autostart/frameforge.desktop');
+  assert.match(fs.readFileSync(file, 'utf8'), /Exec="\/opt\/FrameForge\/frameforge" --hidden/);
+  await setLinuxAutostart(false, { home });
+  assert.equal(fs.existsSync(file), false, 'turning the switch off removes FrameForge\'s entry');
+
+  // A user file with the same name but without our marker is never deleted.
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '[Desktop Entry]\nName=Something else\n');
+  await setLinuxAutostart(false, { home });
+  assert.equal(fs.existsSync(file), true);
+});
+
+test('Linux: restart uses logind, then one privileged fallback, and reports refusal', async () => {
+  const calls = [];
+  let direct = { code: 1, stdout: '', stderr: 'refused' };
+  const runner = async (cmd, args) => {
+    calls.push([cmd, ...args].join(' '));
+    return direct;
+  };
+  const elevated = [];
+  const first = await requestLinuxRestart({
+    runner,
+    elevate: async (script, why) => {
+      elevated.push([script, why]);
+      return { ok: true };
+    },
+  });
+  assert.equal(first.ok, true);
+  assert.equal(elevated.length, 1, 'exactly one privileged fallback');
+  assert.match(elevated[0][0], /systemctl reboot/);
+
+  direct = { code: 0, stdout: '', stderr: '' };
+  const second = await requestLinuxRestart({ runner, elevate: () => assert.fail('no prompt when logind accepts') });
+  assert.equal(second.ok, true);
+  assert.equal(second.via, 'systemctl');
+
+  direct = { code: 1, stdout: '', stderr: 'no' };
+  const third = await requestLinuxRestart({ runner, elevate: async () => ({ ok: false, message: 'The administrator prompt was dismissed.' }) });
+  assert.equal(third.ok, false);
+  assert.match(third.message, /dismissed/);
+  assert.ok(calls.length >= 3);
+});
+
+test('Linux: Optimize checks and applies every available setting, including the 1-second-hitch set, in one prompt', async () => {
+  const { engine, elevated } = engineFor(fakeSystem());
+  const state = await engine.state();
+  const ids = state.tweaks.filter((t) => t.available).map((t) => t.id);
+  assert.ok(ids.length >= 20, `only ${ids.length} tweaks are available in the sandbox`);
+  assert.equal(ids.length, state.available);
+
+  const r = await engine.apply(ids);
+  assert.equal(r.ok, true, r.message);
+  assert.equal(elevated.length, 1, 'all kernel and device writes share one password prompt');
+  assert.equal(r.checked, ids.length, 'Optimize checks every available setting, not only the off ones');
+  assert.equal(r.applied + r.already, r.checked);
+  assert.ok(r.applied >= 15, `only ${r.applied} settings changed`);
+  assert.match(r.message, /applied/);
+
+  const after = await engine.state();
+  for (const id of [
+    'thp_defrag', 'vm_writeback', 'vm_dirty_ratio', 'vm_watermark', 'vm_compaction', 'vm_stat_interval',
+    'vfs_cache_pressure', 'numa_balancing', 'ksm_off', 'usb_autosuspend', 'storage_latency', 'sata_lpm', 'net_latency',
+  ]) {
+    const t = after.tweaks.find((x) => x.id === id);
+    assert.equal(t.on, true, `${id} is on after Optimize: ${t.value}`);
+  }
+
+  const again = await engine.apply(ids);
+  assert.equal(again.ok, true, again.message);
+  assert.equal(again.applied, 0, 'a second pass changes nothing');
+  assert.equal(again.checked, ids.length, 'a second pass still checks every available setting');
+  assert.match(again.message, /Checked all .* already exactly right/);
 });
 
 test('Linux: a failed tool change fails the batch and is never reported as applied', async () => {
@@ -484,6 +648,15 @@ test('Linux Game Booster: new game names take effect without a restart', () => {
   assert.deepEqual(boost.extraGames, ['oldgame']);
   boost.setExtraGames(['NewGame.EXE', '  ', 'another']);
   assert.deepEqual(boost.extraGames, ['newgame', 'another']);
+});
+
+test('Linux: sysfs write script marks optional per-device values and parses their refusal', () => {
+  const { engine } = engineFor(fakeSystem());
+  const script = engine.writeScript([{ path: '/sys/block/nvme0n1/queue/add_random', value: '0', optional: true }], []);
+  assert.match(script, /FAIL-OPT \/sys\/block\/nvme0n1\/queue\/add_random/);
+  const parsed = engine.scriptResult({ code: 0, stdout: 'FAIL-OPT /sys/block/x/queue/iostats\n', stderr: '' });
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.optionalFailed, ['/sys/block/x/queue/iostats']);
 });
 
 test('Linux: NVIDIA persistence is folded into the same one-prompt batch', async () => {

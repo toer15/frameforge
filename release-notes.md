@@ -1,3 +1,17 @@
+**FrameForge 1.21.0: every Linux setting, and the 1-second hitches**
+
+- **Optimize for gaming now really applies everything.** It no longer skips the run when the values already look right: it checks and re-applies **every setting this Linux PC offers**, reads each value back, and tells you how many were checked, changed and already correct. If your PC offers 23 settings and all 23 are already in place, it says so instead of doing nothing.
+- **13 new Linux tweaks aimed at the one-second hitches.** A new **1-second hitches** section at the top of the Linux page covers the kernel work that can freeze a frame: synchronous huge-page defrag, aggressive dirty-page writeback, dirty-memory limits, watermark boosting, background memory compaction, the memory-stat interval, VFS cache pressure, automatic NUMA migration, KSM scanning, USB autosuspend, SSD queue overhead, SATA link power saving, and a larger network backlog with no slow-start-after-idle.
+- **Built to finish, not to abort on one device.** Extra drives, USB devices and SATA hosts that refuse a value are reported as optional refusals; everything that did change is still recorded and undoable, and the run can still finish.
+- **A Restart PC button appears after Optimize.** It uses Linux’s own restart path (logind, then one administrator fallback), shows a countdown you can cancel, and the page explains that the values are already live — the restart is for a clean driver/firmware start.
+- **The tuning comes back after the restart.** A standard `~/.config/autostart` entry (on by default, switch it off in Settings → Linux) starts FrameForge hidden when you sign in and re-applies Auto Mode, so a reboot does not leave the kernel at its defaults while you game. The entry is removed when you turn the switch off, and FrameForge never deletes an autostart file it did not write.
+- **Honest about limits:** these settings remove hitches caused by the kernel. They cannot fix shader-compilation stutter, a game’s own bug or a broken driver; the Smoothness card covers what an app cannot change.
+- **All of it stays reversible.** One password prompt for the batch, every old value saved, exact before → after in the change list, and **Undo all** restores the old values. A refused value is never counted as applied.
+- **Verified on Linux in CI:** 27-setting catalog, one-prompt apply, optional-refusal handling, restart routing, the real engine against a sandboxed `/sys` and `/proc`, the renderer boot, and the packaged AppImage and `.deb` under Xvfb.
+- **Downloads:** **FrameForge-Linux-1.21.0-x86_64.AppImage** and **FrameForge-Linux-1.21.0-amd64.deb** are on this release page. Windows is unchanged.
+
+## Previous release
+
 **FrameForge 1.20.0: real Linux gaming tuning**
 
 - **Linux is now a real target, not demo mode.** The new **Linux** page reads your actual machine from `sysfs`, `procfs` and DRM and changes it for gaming — the Windows tuning, scan and overlay pages are hidden there instead of pretending. The 1.19 Linux build was a preview; this one tunes the PC.

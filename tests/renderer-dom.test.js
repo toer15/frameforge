@@ -9,6 +9,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'renderer/index.html'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'renderer/app.js'), 'utf8');
+const mainRestart = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'renderer/styles.css'), 'utf8');
 
 const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
@@ -35,6 +36,7 @@ test('the Linux page has everything the Linux code drives', () => {
     'lxCpuSrc', 'lxGpuSrc', 'lxBoostLine', 'lxBooster', 'lxBoosterState', 'lxBoosterSwitch', 'lxTweakCount',
     'lxTweaks', 'lxChecks', 'lxCachePanel', 'lxCaches', 'lxScanCaches', 'lxCleanCaches', 'lxTools', 'lxSmooth',
     'lxChanges', 'lxChangesEmpty', 'lxUndoAll', 'lxShowCaches', 'lxRescan', 'lxGameNames', 'lxGameNamesSave',
+    'lxRestart',
   ];
   const missing = needed.filter((id) => !ids.has(id));
   assert.deepEqual(missing, [], `missing Linux elements: ${missing.join(', ')}`);
@@ -54,6 +56,14 @@ test('Windows-only pages are hidden on Linux and the Linux page is hidden on Win
   assert.match(section('view-linux'), /linux-only/);
   assert.match(css, /body\.linux \.win-only\s*\{\s*display:\s*none/);
   assert.match(css, /body:not\(\.linux\) \.linux-only\s*\{\s*display:\s*none/);
+});
+
+test('Linux has a Restart PC action that is hidden until Auto Mode has applied the tuning', () => {
+  assert.match(html, /<button class="primary heat hidden" id="lxRestart">Restart PC<\/button>/);
+  assert.match(app, /\$\('#lxRestart'\)\.onclick = \(\) => \{[\s\S]*?ff\.restartPc\(\);/);
+  assert.match(app, /restart\.classList\.toggle\('hidden', !done\)/);
+  assert.match(app, /restart\.disabled = lxBusy/);
+  assert.match(mainRestart, /systemctl.*reboot/);
 });
 
 test('the Linux page is reachable from the sidebar and is not the Windows Home', () => {

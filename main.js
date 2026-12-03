@@ -200,6 +200,8 @@ async function bootLinux() {
   });
   linuxBoost = new linux.LinuxBoost({ extraGames: settings.get().linuxGameNames || [] });
   linuxCleaner = new linux.LinuxCleaner();
+  // Keep the sign-in entry in sync with the setting (and with the current AppImage path, which can change).
+  if (!DEMO && app.isPackaged) linux.setLinuxAutostart(!!settings.get().startWithLinux).catch(() => {});
   rig = await linuxEngine.detect(settings.get().manualHardware).catch(() => null);
   // Only an NVIDIA machine needs nvidia-smi polled every two seconds; on AMD/Intel it is pure overhead.
   linuxSensors = new linux.LinuxSensors({ nvidia: rig && rig.gpu ? rig.gpu.vendor === 'nvidia' : null });
@@ -246,10 +248,14 @@ async function runLinuxAuto(on, { quiet = false } = {}) {
   try {
     if (on) {
       const list = await linuxEngine.snapshot();
-      const ids = list.filter((t) => t.state.available && !t.state.on).map((t) => t.id);
-      runState = { on, done: 0, total: ids.length, current: 'Applying Linux gaming tweaks' };
+      // Apply (and verify) every available setting, not only the ones that look off. The engine skips
+      // values that are already right but reads every one back, so Optimize is always a full pass.
+      const ids = linux.autoTweakIds(list);
+      runState = { on, done: 0, total: ids.length, current: 'Checking and applying every Linux gaming setting' };
       sendProgress();
-      result = ids.length ? await linuxEngine.apply(ids, { quiet }) : { ok: true, message: 'Everything recommended is already on.' };
+      result = ids.length
+        ? await linuxEngine.apply(ids, { quiet })
+        : { ok: false, message: 'No Linux gaming setting is available on this PC.' };
       if (result.ok) settings.set({ autoMode: true, lastBoot: Date.now(), restartedNotice: false });
     } else {
       const ids = linuxEngine.catalog().map((t) => t.id);
@@ -271,6 +277,9 @@ async function runLinuxAuto(on, { quiet = false } = {}) {
       ok: !!result.ok,
       message: result.message || '',
       needsReboot: false,
+      restartRecommended: on && !!result.ok,
+      checked: result.checked || 0,
+      applied: result.applied || 0,
       active: linuxSnapshot ? linuxSnapshot.active : 0,
       quiet,
       stopped: false,
@@ -1751,10 +1760,26 @@ function removeResumeTask() {
 }
 
 async function doRestart({ bios = false, auto = false } = {}) {
-  await prepareResume();
   if (auto) settings.set({ lastAutoRestart: Date.now() });
-  send('restart:countdown', { left: 0, restarting: true, bios });
-  if (!IS_WIN || DEMO) return true;
+  send('restart:countdown', { left: 0, restarting: true, bios, linux: LINUX });
+  if (DEMO) return true;
+  if (LINUX) {
+    // systemctl talks to logind, which normally allows an active local session to reboot without a
+    // password. If it refuses, requestLinuxRestart asks for rights once with the same pkexec/sudo path
+    // the tweaks use.
+    const restart = await linux.requestLinuxRestart({
+      runner: run,
+      elevate: linuxEngine ? (script, why) => linuxEngine.privileged(script, why) : null,
+    });
+    if (!restart.ok) {
+      send('restart:countdown', { failed: true, linux: true, message: restart.message || 'The system refused the restart. Use the power menu to restart, then open FrameForge again.' });
+      return false;
+    }
+    quitting = true;
+    return true;
+  }
+  await prepareResume();
+  if (!IS_WIN) return true;
   // No /f: an app with unsaved work can still stop the restart and ask you, so nothing gets lost.
   const r = await run('shutdown', bios ? ['/r', '/fw', '/t', '0'] : ['/r', '/t', '0']);
   if (r.code !== 0) {
@@ -1786,7 +1811,7 @@ function restartCountdown({ seconds = 60, reason = 'Restarting to finish the fix
     };
     const tick = () => {
       if (left <= 0) return finish();
-      send('restart:countdown', { left, total: seconds, reason, bios });
+      send('restart:countdown', { left, total: seconds, reason, bios, linux: LINUX });
       if (tray) tray.setToolTip(`FrameForge — restarting in ${left} s`);
       left--;
     };
@@ -2797,6 +2822,13 @@ ipcMain.handle('settings:set', async (_e, patch) => {
       return { ...settings.get(), _error: r.message };
     }
   }
+  if ('startWithLinux' in patch && LINUX && !DEMO && app.isPackaged) {
+    const r = await linux.setLinuxAutostart(!!patch.startWithLinux);
+    if (!r.ok) {
+      settings.set({ startWithLinux: !patch.startWithLinux });
+      return { ...settings.get(), _error: r.message };
+    }
+  }
   let hotkeyFailed = false;
   if ('overlayHotkey' in patch && patch.overlayHotkey !== before.overlayHotkey) hotkeyFailed = !registerHotkey();
   if ('fpsCounter' in patch || 'tempMonitor' in patch || 'windowsPerformanceMode' in patch) applyMonitoring();
@@ -2891,7 +2923,9 @@ ipcMain.handle('vendor:open', () => {
 ipcMain.handle('link:open', (_e, url) => {
   if (/^https:\/\//.test(url)) shell.openExternal(url);
 });
-ipcMain.handle('pc:restart', () => restartCountdown({ seconds: 10, reason: 'Restarting to finish applying boosts' }));
+ipcMain.handle('pc:restart', () =>
+  restartCountdown({ seconds: 10, reason: LINUX ? 'Restarting to finish the Linux gaming tuning' : 'Restarting to finish applying boosts' })
+);
 ipcMain.handle('overlay:toggle', () => {
   toggleOverlay();
   return overlayShown;

@@ -62,18 +62,29 @@ DRM, and its **Linux** page tunes it for gaming:
 
 - **CPU and power:** `performance` governor, `performance` energy-perf bias on Intel and AMD, CPU boost on,
   the ACPI platform profile (when the firmware offers one) and power-profiles-daemon set to performance.
+- **1-second hitches:** a dedicated set for the kernel work that can freeze a frame — huge-page defrag set
+  to `defer`, less frequent dirty-page writeback, earlier background flushing, no watermark boost, quiet
+  proactive compaction, a longer memory-stat interval, lower VFS cache pressure, no automatic NUMA
+  migration, no KSM scanning, USB devices kept awake, no request merging or I/O statistics on SSDs, SATA
+  links at `max_performance`, and a larger network backlog with no slow-start-after-idle.
 - **Kernel and latency:** NMI watchdog off (fewer lockups in fast games), `swappiness` 10 (keeps game memory
   in RAM), `max_map_count` raised for Proton and DXVK, transparent hugepages in `madvise` mode so they are
   never compacted mid-frame.
 - **Storage and PCIe:** `none` for NVMe and `mq-deadline` for SATA SSDs/HDDs, AMD GPU DPM on `performance`,
   PCIe ASPM on `performance` (no link-state latency spikes), NVIDIA persistence mode, and BBR + `fq` for
   the network stack.
+- **Optimize for gaming checks every setting this PC offers**, not only the ones that look off, and reports
+  how many were checked, changed and already right. A **Restart PC** button appears afterwards; the values
+  are already live, the restart is for a clean driver/firmware start. FrameForge installs a standard
+  `~/.config/autostart` entry (Settings → Linux → Start FrameForge when I sign in) so it starts hidden after
+  the reboot and re-applies Auto Mode — the kernel tuning is not lost until you open the app again.
 - **One password prompt** covers a whole batch of kernel and device values (NVIDIA persistence is folded
   into the same script), through `pkexec` or `sudo`; the desktop’s power daemon may use its own permission
   prompt. FrameForge
   writes only under `/sys` and `/proc/sys`, saves every old value first, lists the exact before → after
   change, and **Undo all** puts the machine back. Settings your kernel does not offer are shown as
-  unavailable — never guessed or faked.
+  unavailable — never guessed or faked. Optional per-device values that refuse (a read-only queue knob, an
+  unusual USB controller) are reported without aborting everything that did succeed.
 - **Game Booster** finds the game itself through Steam/Proton/UMU app ids and pushes only background apps
   (browsers, launchers, sync clients, indexers, encoders) to `SCHED_IDLE`, nice 19 and idle I/O. Voice
   chat, streaming, music and anti-cheat are never touched; every app’s original CPU priority and

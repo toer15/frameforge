@@ -576,8 +576,9 @@ sandboxed `/sys` and `/proc` tree instead of a fake mode.
 - `src/startup.js` – Cleaner checks: programs that start with Windows (on/off, kept off) and programs using a lot right now
 - `src/drives.js` – every drive (SSD, HDD, external, USB) with type and health, for the Full check and the virus full scan
 - `src/animations.js` – the Windows animations switch
-- `src/linux.js` – real Linux engine: hardware/sensors from `sysfs`/`procfs`/`hwmon`, the tuning catalog
-  and its backup/undo, the Linux Game Booster and the cache cleaner
+- `src/linux.js` – real Linux engine: hardware/sensors from `sysfs`/`procfs`/`hwmon`, the 27-setting
+  tuning catalog (including the 1-second-hitch set), optional per-device refusal handling, restart routing,
+  backup/undo, the Linux Game Booster and the cache cleaner
 - `src/booster.js` – Game Booster: game priority up, background apps down, while a game runs
 - `src/frameplan.js` – the hardware-specific “Biggest FPS gains for your PC” list on Home
 - `src/guides.js` – step-by-step instructions for what no app can do (BIOS, cables, dust)

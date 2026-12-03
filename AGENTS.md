@@ -30,9 +30,11 @@ Never leave a shipped change committed but unreleased.
   gamewatch tests on a real Windows runner before building, and `tests/linux.test.js` plus
   `tests/renderer-dom.test.js` on a real Ubuntu runner.
 - Linux: the engine (`src/linux.js`) is tested against a temporary `/sys` and `/proc` tree with a real
-  `/bin/sh`, so the write whitelist, one-prompt batching, backup/undo, refused-write reporting, game
-  detection and the cache cleaner are all exercised without changing the host. `tests/renderer-dom.test.js`
-  checks that every element the UI reaches for exists and that Windows-only pages stay hidden on Linux.
+  `/bin/sh`, so the write whitelist, one-prompt batching, the 27-setting catalog (including the
+  1-second-hitch set), optional per-device refusals, backup/undo, game detection and the cache cleaner are
+  all exercised without changing the host. `tests/renderer-dom.test.js` checks that every element the UI
+  reaches for exists and that Windows-only pages stay hidden on Linux; the Restart PC action is checked
+  there and in the packaged-window smoke test.
 - The packaged Linux app is smoke-tested under Xvfb: `build/linux-smoke.js` asks the real window whether
   it is in Linux mode, showing the Linux page with the Windows pages hidden.
 - Demo mode: `FRAMEFORGE_DEMO=1 npm start`; it needs the Electron binary from `npm ci` (do not use
