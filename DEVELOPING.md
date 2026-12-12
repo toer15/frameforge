@@ -551,14 +551,11 @@ publishes the release with `latest.yml` attached. Every installed copy then pick
 
 ```
 npm install
-npm start          # real mode on Windows and Linux; demo mode with sample data on macOS
+npm start          # real mode on Windows; demo mode with sample data elsewhere
 npm run dist       # builds dist/FrameForge-Setup-<version>.exe
-npm run dist:linux # builds the AppImage and the .deb into dist/
 ```
 
-Set `FRAMEFORGE_DEMO=1` to try the UI without touching the system. On Linux the demo flag intentionally
-does not apply to the Linux engine: `src/linux.js` still reads the real machine, and its tests use a
-sandboxed `/sys` and `/proc` tree instead of a fake mode.
+Set `FRAMEFORGE_DEMO=1` to try the UI without touching the system.
 
 ## Code map
 
@@ -576,10 +573,6 @@ sandboxed `/sys` and `/proc` tree instead of a fake mode.
 - `src/startup.js` – Cleaner checks: programs that start with Windows (on/off, kept off) and programs using a lot right now
 - `src/drives.js` – every drive (SSD, HDD, external, USB) with type and health, for the Full check and the virus full scan
 - `src/animations.js` – the Windows animations switch
-- `src/linux.js` – real Linux engine: hardware/sensors from `sysfs`/`procfs`/`hwmon`, the 27-setting
-  tuning catalog (including the 1-second-hitch set), optional per-device refusal handling, restart routing
-  with bounded fallbacks, Auto-Mode-owned autostart gating, backup/undo, the Linux Game Booster and the
-  cache cleaner
 - `src/booster.js` – Game Booster: game priority up, background apps down, while a game runs
 - `src/frameplan.js` – the hardware-specific “Biggest FPS gains for your PC” list on Home
 - `src/guides.js` – step-by-step instructions for what no app can do (BIOS, cables, dust)

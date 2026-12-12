@@ -100,7 +100,7 @@ test('Windows performance mode saves independently and survives a demo relaunch'
     const settingsPath = path.join(userData, 'settings.json');
     fs.writeFileSync(settingsPath, JSON.stringify({
       autoMode: true, autoFix: false, autoRestart: false, autoCheckUpdates: false,
-      smartProfile: false, tweaksCustomized: true, reapplyOnStartup: false,
+      smartProfile: false, tweaksCustomized: true,
       fpsCounter: false, fpsLimitOn: false, fpsLimit: 144, tempMonitor: true,
       animations: 'on', preset: 'balanced', overclock: false,
       scanSchedule: 'off', scanFullSchedule: 'off',

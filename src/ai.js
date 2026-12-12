@@ -161,7 +161,7 @@ const TOOLS = [
 function systemPrompt(ctx) {
   const demo =
     ctx && ctx.app && ctx.app.demoMode
-      ? '\n- Demo mode is on: this copy runs on Linux (or with FRAMEFORGE_DEMO=1). The PC in the snapshot is FrameForge’s sample machine (a Ryzen 7 7800X3D and a Radeon RX 7900 XT), and the temperatures, FPS and changes are simulated. Never present them as the user’s real hardware or as real changes; say plainly that this is demo data.'
+      ? '\n- Demo mode is on: this copy runs with FRAMEFORGE_DEMO=1. The PC in the snapshot is FrameForge’s sample machine (a Ryzen 7 7800X3D and a Radeon RX 7900 XT), and the temperatures, FPS and changes are simulated. Never present them as the user’s real hardware or as real changes; say plainly that this is demo data.'
       : '';
   return `You are the AI assistant built into FrameForge, a Windows app that tunes gaming PCs (made by TwicyTom). You chat with the PC's owner inside the app.
 

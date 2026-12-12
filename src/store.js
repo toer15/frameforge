@@ -6,7 +6,6 @@ const { app } = require('electron');
 const DEFAULT_SETTINGS = {
   autoMode: false,
   windowsPerformanceMode: false, // lighter sensor polling and lower priority for FrameForge's own Windows sensor helpers
-  linuxGameNames: [], // Linux: extra process names that are games (for launchers FrameForge cannot recognise)
   manualHardware: null, // { cpu, gpuVendor, gpu } when the user picks their parts by hand
   tweaks: {
     restore_point: true,
@@ -65,8 +64,7 @@ const DEFAULT_SETTINGS = {
   updateSource: '', // 'owner/repo' on GitHub, or an https folder with latest.yml
   backgroundDownloadUpdates: true, // updates arrive ready to install
   startWithWindows: false,
-  minimizeToTray: process.platform !== 'linux', // many Linux desktops show no tray icon, so closing must not hide the only window
-  reapplyOnStartup: true,
+  minimizeToTray: true, // closing the window hides it to the tray
   ultimatePlanGuid: null,
   aiProvider: 'claude', // claude | ollama
   aiModel: 'claude-opus-5-5',

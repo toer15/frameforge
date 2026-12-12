@@ -185,7 +185,7 @@ async function allDrives() {
   return (await require('./drives').list(true)).filter((d) => d.virus).map((d) => d.root);
 }
 
-// ---------------------------------------------------------------- Demo (Mac/Linux, or FRAMEFORGE_DEMO=1)
+// ---------------------------------------------------------------- Demo (FRAMEFORGE_DEMO=1)
 const DEMO_FOUND = [
   { at: 0.18, threat: 'Trojan:Win32/Lumma.GA!MTB', file: 'C:\\Users\\Tommy\\Downloads\\FreeRobux_Generator_v3.exe', s: { exists: true, signed: false, size: 4404019 } },
   { at: 0.34, threat: 'Trojan:Win32/CoinMiner!MTB', file: 'C:\\Users\\Tommy\\AppData\\Roaming\\svchosts.exe', s: { exists: true, signed: false, running: true, size: 2621440 } },

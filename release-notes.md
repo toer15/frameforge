@@ -1,3 +1,10 @@
+**FrameForge 1.24.0: Windows only**
+
+- **Linux support is gone.** The Linux page, tuning engine, sensors, helpers, build files and AppImage/.deb packaging have been removed. FrameForge is a Windows 10/11 app only, and the release page now contains just the Windows installer and its update files.
+- **Existing Windows installs are unchanged.** The cleaner, virus scan with its false-positive check, live FPS tab, RTSS limiter, controller tab, AI chat and Auto Mode work exactly as in 1.23.0.
+- Windows users update normally from 1.23.0. Linux copies have no 1.24.0 build and will not update.
+
+## Previous release
 **FrameForge 1.23.0: a sharper virus check and a truly live FPS limiter**
 
 - **Virus check:** the quick check now looks first where malware actually runs — running programs, startup, browser add-ons, Downloads, Desktop, Temp, AppData, your own program folders and loose files on each drive — and runs Defender’s memory and startup check while it counts files. The full check still reads every file on every drive, but counts drives at the same time and runs Defender’s own quick check alongside the file scan, so it finishes sooner without skipping anything.

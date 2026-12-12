@@ -176,7 +176,7 @@ const PADX = (() => {
     for (const k of HAT[hat] || []) b[k] = 1;
   }
 
-  // Sony reports, Linux hid-playstation layout. o = offset of the common part in the report (USB 0, Bluetooth 1 or 2).
+  // Sony reports, hid-playstation layout. o = offset of the common part in the report (USB 0, Bluetooth 1 or 2).
   function parseDualSense(st, d, o) {
     const u = (i) => d.getUint8(o + i);
     const s16 = (i) => d.getInt16(o + i, true);
