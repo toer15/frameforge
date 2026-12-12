@@ -1288,6 +1288,32 @@ button.stop:hover:not(:disabled) { background: rgba(255, 77, 109, 0.15); }
 .limiter-rec-line span { color: var(--muted); font-size: 13px; }
 .limiter-rec p { margin: 0; color: #c5cbd6; max-width: 82ch; }
 .limiter-rec button { flex: none; }
+.tot.unsure b { color: var(--heat); }
+/* Live readings on the FPS tab: the same numbers the overlay shows, always current. */
+.lim-live { margin-bottom: 26px; padding: 16px 18px 14px; background: linear-gradient(115deg, rgba(63, 216, 255, 0.05), transparent 62%), #13161c; }
+.lim-live-head { display: flex; align-items: center; gap: 9px; min-width: 0; margin-bottom: 13px; }
+.lim-live-head b { font: 700 13px var(--display); letter-spacing: 0.04em; text-transform: uppercase; color: #e9eef7; }
+.lim-live-app { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
+.lim-live-app:not(:empty)::before { content: '·'; margin-right: 8px; color: #4b5566; }
+.lim-live-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #4b5566; box-shadow: 0 0 0 3px rgba(75, 85, 102, 0.15); }
+.lim-live-dot.live { background: #66f0b1; box-shadow: 0 0 0 3px rgba(102, 240, 177, 0.16), 0 0 12px rgba(102, 240, 177, 0.5); }
+.lim-live-dot.stale { background: #ffb347; box-shadow: 0 0 0 3px rgba(255, 179, 71, 0.16); }
+.lim-live-grid { display: grid; grid-template-columns: 1.25fr repeat(5, 1fr); gap: 10px; }
+.lim-metric { min-width: 0; padding: 9px 11px; border: 1px solid #252a34; border-radius: 9px; background: rgba(8, 10, 14, 0.4); }
+.lim-metric span { display: block; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.02em; }
+.lim-metric b { display: block; margin: 3px 0 1px; font: 700 22px/1.15 var(--display); color: #f2f5fa; }
+.lim-metric small { display: block; min-height: 14px; color: #8993a5; font-size: 11px; line-height: 1.3; }
+.lim-metric-fps b { font-size: 30px; color: #fff; }
+.lim-metric b.t-warm { color: #ffb347; }
+.lim-metric b.t-hot { color: #ff5d77; }
+.lim-live-graph { height: 48px; margin-top: 11px; overflow: hidden; }
+.lim-live-graph > .ffo { display: block; width: 100%; padding: 0; border-left: 0; background: none; zoom: 1 !important; }
+.lim-live-graph .ffo-graph { display: block; width: 100%; height: 48px; }
+.lim-live-graph .ffo-graph-fill { fill: rgba(63, 216, 255, 0.12); }
+.lim-live-graph .ffo-graph-line { fill: none; stroke: #3fd8ff; stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.lim-live-warn { margin: 10px 0 0; padding: 9px 11px; border: 1px solid rgba(255, 179, 71, 0.35); border-radius: 8px; background: rgba(255, 179, 71, 0.09); color: #ffd09a; font-size: 12px; line-height: 1.45; }
+@media (max-width: 1180px) { .lim-live-grid { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 760px) { .lim-live-grid { grid-template-columns: repeat(2, 1fr); } .lim-metric-fps b { font-size: 26px; } }
 .limiter-state { flex: none; font: 700 15px var(--display); color: var(--muted); text-align: right; }
 .limiter-state.ok { color: #66f0b1; }
 .limiter-state.warn { color: var(--warn); }

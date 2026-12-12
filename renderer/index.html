@@ -504,12 +504,12 @@
       <div class="scan-cards ck-cards" id="ckCards">
         <div class="scan-card">
           <div class="sc-top"><h2>Quick check</h2><span class="sc-time" id="ckEstQuick">a few minutes</span></div>
-          <p>Junk files, programs that start with Windows, apps using a lot right now, big files in Downloads, Desktop, Documents and Videos — plus a quick virus scan of everything malware uses to run.</p>
+          <p>Junk files, programs that start with Windows, apps using a lot right now, big files in Downloads, Desktop, Documents and Videos — plus a fast virus scan of the places malware uses first: running programs, startup, browser add-ons, Downloads, Desktop, Temp, AppData, your own program folder and files loose on each drive. It does not read every file — the full check does.</p>
           <button class="primary heat" data-check="quick">Start quick check</button>
         </div>
         <div class="scan-card">
           <div class="sc-top"><h2>Full check</h2><span class="sc-time" id="ckEstFull">longer</span></div>
-          <p>Everything in the quick check, plus every file on every drive — each SSD and hard drive, external drives and USB sticks: a full virus scan of all of them, and big files anywhere outside Windows, installed programs and games.</p>
+          <p>Everything in the quick check, plus every file on every drive — each SSD and hard drive, external drives and USB sticks: a full virus scan of all of them, and big files anywhere outside Windows, installed programs and games. It runs Defender’s memory and startup check while it counts your files, so it finishes sooner.</p>
           <p class="ck-drv" id="ckDrvLine"></p>
           <button class="primary" data-check="full">Start full check</button>
         </div>
@@ -795,6 +795,24 @@
               <input type="checkbox" id="limiterOn" data-key="fpsLimitOn" aria-label="FPS limiter" /><span></span>
             </label>
           </div>
+        </div>
+
+        <div class="lim-live panel" id="limLive">
+          <div class="lim-live-head">
+            <span class="lim-live-dot" id="limLiveDot" aria-hidden="true"></span>
+            <b id="limLiveState">Waiting for real frames</b>
+            <span class="lim-live-app" id="limLiveApp"></span>
+          </div>
+          <div class="lim-live-grid">
+            <div class="lim-metric lim-metric-fps"><span>FPS</span><b id="limFps">—</b><small id="limFpsSub">Turn on the FPS counter</small></div>
+            <div class="lim-metric"><span>Frame time</span><b id="limFrame">—</b><small>Milliseconds, updated live</small></div>
+            <div class="lim-metric"><span>GPU</span><b id="limGpuTemp">—</b><small id="limGpuSub">Temperature and load</small></div>
+            <div class="lim-metric"><span>CPU</span><b id="limCpuTemp">—</b><small id="limCpuSub">Temperature and load</small></div>
+            <div class="lim-metric"><span>Video memory</span><b id="limVram">—</b><small id="limFan">—</small></div>
+            <div class="lim-metric"><span>Your cap</span><b id="limCap">Off</b><small id="limCapSub">No cap set</small></div>
+          </div>
+          <div class="lim-live-graph" id="limGraph"></div>
+          <p class="lim-live-warn hidden" id="limLiveWarn" role="status"></p>
         </div>
 
         <div class="limiter-rec panel" id="limiterRecCard">

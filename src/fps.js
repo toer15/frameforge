@@ -52,8 +52,8 @@ function recent(rec) {
 class FpsReader {
   constructor() {
     this.proc = null;
-    this.frames = new Map(); // app -> rolling frame-time buffer
-    this.low1Cache = new Map(); // app -> { at, value }; low-1% is slower-changing than live FPS
+    this.frames = new Map(); // app + swapchain -> rolling frame-time buffer
+    this.low1Cache = new Map(); // stream key -> { at, value }; low-1% is slower-changing than live FPS
     this.cols = null;
     this.lastError = null;
     this.retryAt = 0;
@@ -140,6 +140,8 @@ class FpsReader {
       this.cols = {
         app: idx('Application') >= 0 ? idx('Application') : 0,
         ms: ms == null ? -1 : ms,
+        pid: idx('ProcessID'),
+        swap: idx('SwapChainAddress'),
       };
       return;
     }
@@ -150,14 +152,20 @@ class FpsReader {
     if (!app || IGNORE.has(app)) return;
     const ms = parseFloat(parts[this.cols.ms]);
     if (!(ms > 0 && ms < 2000)) return;
-    this.push(app, ms, Date.now(), name);
+    // A game can present through more than one swapchain (the game and a separate UI, for example).
+    // Keeping each stream apart lets read() pick the busiest one instead of adding them together, which
+    // would report more frames than the screen ever showed.
+    const pid = this.cols.pid >= 0 ? parts[this.cols.pid] || '' : '';
+    const swap = this.cols.swap >= 0 ? parts[this.cols.swap] || '' : '';
+    this.push(app, ms, Date.now(), name, `${app}|${pid}|${swap}`);
     this.failures = 0; // real frames are flowing: the engine is healthy
   }
 
-  /** Store one frame time. Keeps ~10 seconds of frames per app (measured in frame time, not arrival time). */
-  push(app, ms, now, name = app) {
-    let rec = this.frames.get(app);
-    if (!rec) this.frames.set(app, (rec = { ms: [], head: 0, sum: 0, last: 0, name }));
+  /** Store one frame time. Keeps ~10 seconds of frames per stream (measured in frame time, not arrival time). */
+  push(app, ms, now, name = app, key = app) {
+    let rec = this.frames.get(key);
+    if (!rec) this.frames.set(key, (rec = { app, ms: [], head: 0, sum: 0, last: 0, name }));
+    rec.app = app;
     rec.ms.push(ms);
     rec.sum += ms;
     rec.last = now;
@@ -180,10 +188,10 @@ class FpsReader {
    */
   read(now = Date.now()) {
     let best = null;
-    for (const [app, rec] of this.frames) {
+    for (const [key, rec] of this.frames) {
       if (now - rec.last > KEEP_MS) {
-        this.frames.delete(app); // stopped rendering (closed, or paused far too long to be the current app)
-        this.low1Cache.delete(app);
+        this.frames.delete(key); // stopped rendering (closed, or paused far too long to be the current app)
+        this.low1Cache.delete(key);
         continue;
       }
       const win = recent(rec);
@@ -191,20 +199,21 @@ class FpsReader {
       const age = now - rec.last;
       // A real game beats a browser/launcher, but only while it is actually drawing: a live app always
       // beats one that paused, so leaving a game for the desktop does not freeze the counter on old numbers.
-      const score = win.n * 10 + (isDesktopApp(app) ? 0 : 1e6) + (age <= LIVE_MS ? 2e6 : 0);
-      if (!best || score > best.score) best = { app, rec, ...win, age, score };
+      // A busy game swapchain beats a quiet secondary one; streams are never added together.
+      const score = win.n * 10 + (isDesktopApp(rec.app) ? 0 : 1e6) + (age <= LIVE_MS ? 2e6 : 0);
+      if (!best || score > best.score) best = { key, rec, ...win, age, score };
     }
     if (!best) return null;
     const fps = (best.n * 1000) / best.sum;
     // Recompute the 10-second 1% low once a second; the live FPS above still refreshes every 250 ms.
-    let low1 = this.low1Cache.get(best.app);
+    let low1 = this.low1Cache.get(best.key);
     if (!low1 || now - low1.at >= 1000) {
       // 1% low = FPS of the average of the slowest 1% of frames (what reviewers and CapFrameX call "1% low").
       const sorted = best.rec.ms.slice(best.rec.head).sort((a, b) => b - a);
       const worst = sorted.slice(0, Math.max(1, Math.round(sorted.length / 100)));
       const worstAvg = worst.reduce((a, b) => a + b, 0) / worst.length;
       low1 = { at: now, value: Math.round(Math.min(fps, 1000 / worstAvg)) };
-      this.low1Cache.set(best.app, low1);
+      this.low1Cache.set(best.key, low1);
     }
     return {
       app: best.rec.name.replace(/\.exe$/i, ''),

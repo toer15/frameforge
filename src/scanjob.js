@@ -88,6 +88,8 @@ function snapshot() {
     pct,
     elapsedSec: Math.round(Math.max(0, now - job.startedAt - pausedMs(now)) / 1000),
     etaSec: eta,
+    speed: Math.round(r),
+    failedFiles: job.failedFiles || 0,
     current: job.current,
     counts: job.counts,
     found: job.detections.size,
@@ -140,12 +142,38 @@ async function runJobs(list, concurrency) {
         job.cancelled = true;
         break;
       }
-      if (r.error && !job.errorNoted) {
-        job.errorNoted = true;
-        job.notes.push(r.error);
+      if (r.error) {
+        job.failedFiles += j.count;
+        job.failedRuns++;
+        if (!job.errorNoted) {
+          job.errorNoted = true;
+          job.notes.push(r.error);
+        }
+        if (!job.filesDone && job.failedRuns >= 8) {
+          job.fatal = 'Microsoft Defender could not scan these files. Restart the PC, then try again.';
+          job.cancelled = true;
+          break;
+        }
+        continue;
+      }
+      // A scan that returned an error did not look at those files. Never count them as checked: that would hide
+      // a coverage gap and could let a real threat pass as “nothing found”.
+      if (hr === '0x80508023') {
+        job.skippedFiles += j.count; // the file/folder vanished before Defender opened it
+        job.failedRuns = 0;
+      } else if (hr || (r.code !== 0 && r.code !== 2)) {
+        job.failedFiles += j.count;
+        job.failedRuns++;
+        if (!job.filesDone && job.failedRuns >= 8) {
+          job.fatal = 'Microsoft Defender could not scan these files. Restart the PC, then try again.';
+          job.cancelled = true;
+          break;
+        }
+      } else {
+        job.filesDone += j.count;
+        job.failedRuns = 0;
       }
       for (const d of dets) for (const f of d.files.length ? d.files : [null]) addDetection({ threat: d.threat, file: f ? scanner.resolvePath(f) : null, other: d.other, source: 'scan' });
-      job.filesDone += j.count;
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, list.length) }, worker));
@@ -210,57 +238,94 @@ async function realRun() {
     job.fatal = eng.reason;
     return;
   }
-  if (eng.sigAgeHours == null || eng.sigAgeHours > 6) {
+  // Definitions from this morning are fine for a quick check; a full check gets the newest ones. Waiting for an
+  // update that is not needed was one of the slowest parts of a scan.
+  const maxAge = job.type === 'full' ? 6 : 12;
+  if (eng.sigAgeHours == null || eng.sigAgeHours > maxAge) {
     setPhase('update', 'Updating virus definitions from Microsoft…');
     const u = await scanner.runMp(['-SignatureUpdate'], { timeout: 5 * 60 * 1000 });
     if (u.code !== 0) job.notes.push('Virus definitions couldn’t be updated (offline?) — scanned with the ones already on the PC.');
   }
   if (job.cancelled) return;
-  setPhase('count', job.type === 'quick' ? 'Finding running programs, startup items and risky folders…' : job.type === 'full' ? 'Counting every file on your drives…' : 'Counting the files in that folder…');
+
+  // Defender's own quick scan checks memory, boot sectors, startup entries and the common malware locations. Start
+  // it now and let it run beside the file scan instead of adding its time at the end.
+  let native = null;
+  if (job.type !== 'custom') {
+    job.nativeStartedAt = Date.now();
+    job.memoryPending = true;
+    native = scanner.runMp(['-Scan', '-ScanType', '1'], { timeout: 60 * 60 * 1000, lowPriority: job.background }).then((r) => {
+      job.memoryPending = false;
+      job.memoryEarly = true;
+      const { dets, hr } = scanner.parseMp(r.out);
+      if (hr && /0x800106ba/i.test(hr)) job.notes.push(scanner.HR_TEXT['0x800106ba']);
+      if (r.error) job.notes.push(`Defender’s memory check: ${r.error}`);
+      else if (r.code !== 0 && r.code !== 2) job.notes.push('Defender’s own quick check did not finish. The file scan results are still shown.');
+      for (const d of dets) for (const f of d.files.length ? d.files : [null]) addDetection({ threat: d.threat, file: f ? scanner.resolvePath(f) : null, other: d.other, source: 'quick' });
+      send('scan:progress', snapshot());
+      return r;
+    });
+  }
+
+  setPhase('count', job.type === 'quick' ? 'Finding running programs, startup items, user programs and risky folders…' : job.type === 'full' ? 'Counting every file on your drives…' : 'Counting the files in that folder…');
   const st = { files: 0, dirs: 0, cancelled: false, onTick: () => {
     job.counted = st.files;
     st.cancelled = job.cancelled;
     send('scan:progress', snapshot());
   } };
-  const fileJobs = [];
+  let fileJobs = [];
   const folderJobs = [];
   if (job.type === 'quick') {
-    const a = await scanner.autostartFiles();
+    // The startup lookup, the loose files at the drive roots and counting the risky folders do not depend on each
+    // other. Running all three at once shortens the part before the first file is scanned.
+    const [a, loose, nodes] = await Promise.all([
+      scanner.autostartFiles(),
+      scanner.rootLooseFiles().catch(() => []),
+      Promise.all(scanner.quickFolders().map((dir) => scanner.walk(dir, st))),
+    ]);
     job.runningFiles = a.running;
-    for (const f of a.files) fileJobs.push({ path: f, count: 1 });
-    const nodes = [];
-    for (const dir of scanner.quickFolders()) nodes.push(await scanner.walk(dir, st));
-    folderJobs.push(...scanner.planScan(nodes, nodes.reduce((a, n) => a + n.total, 0)));
+    for (const f of [...a.files, ...loose]) fileJobs.push({ path: f, count: 1 });
+    folderJobs.push(...scanner.planScan(nodes, nodes.reduce((a, n) => a + n.total, 0), 16));
   } else if (job.type === 'custom' && fs.existsSync(job.folder) && fs.statSync(job.folder).isFile()) {
     fileJobs.push({ path: job.folder, count: 1 }); // one file picked
   } else {
     const roots = job.type === 'full' ? await allDrives() : [job.folder];
     if (job.type === 'full') job.drives = roots;
-    let nodes = [];
-    for (const r of roots) nodes.push(await scanner.walk(r, st));
-    folderJobs.push(...scanner.planScan(nodes, nodes.reduce((a, n) => a + n.total, 0)));
-    nodes = null;
+    // Every drive is still walked from top to bottom. Counting them together makes that phase finish sooner.
+    const nodes = await Promise.all(roots.map((r) => scanner.walk(r, st)));
+    folderJobs.push(...scanner.planScan(nodes, nodes.reduce((a, n) => a + n.total, 0), job.type === 'full' ? 48 : 16));
   }
+  if (job.cancelled) {
+    if (native) await native; // let the killed memory check settle before the results are read
+    return;
+  }
+  // Startup files that already sit inside one of the counted folders would otherwise be scanned twice.
+  const covered = (p) => folderJobs.some((j) => {
+    const d = j.path.toLowerCase().replace(/\\+$/, '');
+    const f = p.toLowerCase();
+    return f === d || f.startsWith(`${d}\\`);
+  });
+  if (job.type === 'quick') fileJobs = fileJobs.filter((j) => !covered(j.path));
   const all = [...fileJobs, ...folderJobs];
   job.filesTotal = all.reduce((a, j) => a + j.count, 0);
   job.counted = job.filesTotal;
   job.memoryWeight = job.type === 'custom' ? 0 : Math.max(2000, Math.round(job.filesTotal * 0.04));
-  job.memoryPending = job.memoryWeight > 0;
   if (job.cancelled) return;
   setPhase('scan', 'Scanning files with Microsoft Defender’s engine…');
   job.scanStart = Date.now();
-  await runJobs(fileJobs, job.background ? 2 : 4); // a background scan uses fewer scan processes and runs at low priority
-  await runJobs(folderJobs, job.background ? 1 : 2);
-  if (job.memoryPending && !job.cancelled) {
-    // Defender's own quick scan covers what file scans can't: programs in memory, boot sectors, registry startup
-    // entries. It removes active threats in memory right away; they're listed with the results.
-    job.memoryPending = false;
-    job.memoryAt = Date.now();
-    setPhase('memory', 'Microsoft Defender is checking memory, boot sectors and startup entries…');
-    const since = Date.now() - 5000;
+  const workers = scanner.scanWorkers(job.background);
+  await runJobs(fileJobs, workers.files); // startup and loose files go first: the most dangerous places
+  await runJobs(folderJobs, workers.folders);
+  if (native) {
+    // If Defender's memory check is still running, wait for it here. If it finished during the file scan, its time
+    // was already hidden and this is instant.
+    if (!job.memoryEarly) {
+      job.memoryAt = Date.now();
+      setPhase('memory', 'Microsoft Defender is checking memory, boot sectors and startup entries…');
+    }
     job.current = 'Memory, boot sectors and startup entries';
-    await scanner.runMp(['-Scan', '-ScanType', '1'], { timeout: 60 * 60 * 1000, lowPriority: job.background });
-    for (const h of await scanner.history()) if (Date.parse(h.at) >= since) addDetection({ ...h, source: 'memory' });
+    await native;
+    for (const h of await scanner.history()) if (Date.parse(h.at) >= job.nativeStartedAt) addDetection({ ...h, source: 'memory' });
   }
 }
 
@@ -268,8 +333,13 @@ async function realRun() {
 async function analyze(dets) {
   const items = [];
   const files = [...new Set(dets.map((d) => d.file).filter((f) => f && (DEMO ? demoSignals.has(f.toLowerCase()) : fs.existsSync(f))))];
-  const sigs = DEMO ? {} : await scanner.signatures(files);
-  const running = job && job.runningFiles ? job.runningFiles : DEMO ? new Set() : (await scanner.autostartFiles().catch(() => ({ running: new Set() }))).running;
+  // These three lookups do not depend on each other, so run them together instead of one after the other.
+  const [sigs, auto, severity] = await Promise.all([
+    DEMO ? {} : scanner.signatures(files),
+    job && job.runningFiles ? null : DEMO ? { running: new Set() } : scanner.autostartFiles().catch(() => ({ running: new Set() })),
+    scanner.threatSeverity().catch(() => ({})),
+  ]);
+  const running = (job && job.runningFiles) || (auto && auto.running) || new Set();
   const facts = {};
   let k = 0;
   await Promise.all(
@@ -296,7 +366,8 @@ async function analyze(dets) {
     const f = d.file;
     const fact = (f && facts[f.toLowerCase()]) || { exists: false };
     const status = d.status || (fact.exists ? 'active' : 'gone');
-    const v = scanner.verdict(d.threat, f || '', { ...fact, exists: !!fact.exists && status === 'active' });
+    const sev = severity[(d.threat || '').toLowerCase()] || 0;
+    const v = scanner.verdict(d.threat, f || '', { ...fact, exists: !!fact.exists && status === 'active', severity: sev });
     const n = scanner.parseName(d.threat);
     const kind = scanner.kindOf(d.threat);
     const typeKey = kind === 'test' ? 'test' : n.type.toLowerCase();
@@ -305,7 +376,9 @@ async function analyze(dets) {
     if (status === 'active') {
       actions = ['quarantine', 'delete', 'keep'];
       if (['fp', 'unsure', 'pua'].includes(v.verdict)) actions.push('allow');
-      def = v.verdict === 'fp' ? 'keep' : v.verdict === 'test' ? 'delete' : 'quarantine';
+      // A false alarm or an unwanted (but not malicious) program is kept by default. Real threats and the ones
+      // FrameForge cannot clear are quarantined so a real virus never runs just because it looked ambiguous.
+      def = v.verdict === 'fp' || v.verdict === 'pua' ? 'keep' : v.verdict === 'test' ? 'delete' : 'quarantine';
     } else if (status === 'quarantined') {
       actions = ['keepq', 'restore'];
       def = 'keepq';
@@ -327,6 +400,8 @@ async function analyze(dets) {
       running: !!fact.running,
       size: fact.size || 0,
       sha256: fact.sha256 || null,
+      severity: sev,
+      severityText: scanner.severityText(sev),
       signer: fact.signed ? fact.signer || 'a valid publisher' : '',
       sigStatus: fact.sigStatus || (fact.signed ? 'Valid' : fact.exists ? 'NotSigned' : ''),
       known: fact.known || null,
@@ -428,7 +503,7 @@ function totals() {
 async function start(type, { folder = null, background = false } = {}) {
   if (job) return { busy: true, message: 'A scan is already running.' };
   if (type === 'custom' && (!folder || (!DEMO && !fs.existsSync(folder)))) return { ok: false, message: 'Pick a folder to scan.' };
-  job = { type, folder, background, startedAt: Date.now(), cancelled: false, paused: false, pausedMs: 0, phase: 'prepare', phaseText: 'Getting ready…', filesTotal: 0, filesDone: 0, counted: 0, current: '', counts: { real: 0, fp: 0, pua: 0, unsure: 0, test: 0 }, detections: new Map(), running: new Map(), recent: [], notes: [], memoryWeight: 0 };
+  job = { type, folder, background, startedAt: Date.now(), cancelled: false, paused: false, pausedMs: 0, phase: 'prepare', phaseText: 'Getting ready…', filesTotal: 0, filesDone: 0, counted: 0, current: '', counts: { real: 0, fp: 0, pua: 0, unsure: 0, test: 0 }, detections: new Map(), running: new Map(), recent: [], notes: [], memoryWeight: 0, failedFiles: 0, skippedFiles: 0, failedRuns: 0, nativeStartedAt: 0, memoryEarly: false };
   const tick = setInterval(() => send('scan:progress', snapshot()), 700);
   // A long scan must not be cut short by Windows going to sleep.
   let blocker = null;
@@ -464,6 +539,8 @@ async function start(type, { folder = null, background = false } = {}) {
         stats[type] = { sec, files: job.filesTotal, gb: DEMO ? 512 : await usedGB(), at: Date.now() };
         settings.set({ scanStats: stats, lastScanAt: Date.now() });
       }
+      if (job.failedFiles) job.notes.push(`${job.failedFiles.toLocaleString('en-US')} files could not be scanned (locked, in use, or access denied). Run the scan again or restart the PC.`);
+      if (job.skippedFiles) job.notes.push(`${job.skippedFiles.toLocaleString('en-US')} files were gone before they could be scanned.`);
       const result = {
         type,
         folder,
@@ -473,6 +550,8 @@ async function start(type, { folder = null, background = false } = {}) {
         durationSec: sec,
         filesChecked: Math.min(job.filesDone, job.filesTotal),
         filesTotal: job.filesTotal,
+        failedFiles: job.failedFiles || 0,
+        skippedFiles: job.skippedFiles || 0,
         items,
         counts: countsOf(items),
         previouslyHandled,
@@ -532,7 +611,7 @@ async function cancel() {
 }
 function summary(r) {
   const open = r.items.filter((i) => i.status === 'active' && ['real', 'unsure', 'pua', 'test'].includes(i.verdict) && !i.done).length;
-  return { type: r.type, cancelled: r.cancelled, durationSec: r.durationSec, filesChecked: r.filesChecked, counts: r.counts, previouslyHandled: r.previouslyHandled || 0, found: r.items.length, open, endedAt: r.endedAt, background: r.background, drives: r.drives || null };
+  return { type: r.type, cancelled: r.cancelled, durationSec: r.durationSec, filesChecked: r.filesChecked, failedFiles: r.failedFiles || 0, skippedFiles: r.skippedFiles || 0, counts: r.counts, previouslyHandled: r.previouslyHandled || 0, found: r.items.length, open, endedAt: r.endedAt, background: r.background, drives: r.drives || null };
 }
 function last() {
   return readJson('scan-last.json', null);
@@ -573,6 +652,8 @@ function report(engine) {
   L.push(`Scan:      ${{ quick: 'Quick scan', full: 'Full scan', custom: 'Custom scan' }[r.type] || r.type}${r.folder ? ` (${r.folder})` : ''}${r.background ? ' — scheduled, in the background' : ''}${r.cancelled ? ' — stopped early' : ''}`);
   L.push(`Finished:  ${date(r.endedAt)} (took ${Math.floor(r.durationSec / 60)} min ${r.durationSec % 60} s)`);
   L.push(`Files:     ${r.filesChecked.toLocaleString('en-US')} checked`);
+  if (r.failedFiles) L.push(`Skipped:   ${r.failedFiles.toLocaleString('en-US')} could not be scanned`);
+  if (r.skippedFiles) L.push(`Gone:      ${r.skippedFiles.toLocaleString('en-US')} disappeared before they could be scanned`);
   if (e.engine) L.push(`Engine:    Microsoft Defender engine ${e.engine}, definitions ${e.sigVersion || '?'}`);
   const c = r.counts || {};
   L.push(`This scan: ${(c.real || 0) + (c.unsure || 0)} threats · ${c.pua || 0} unwanted programs · ${c.fp || 0} false positives · ${c.test || 0} test files`);
@@ -585,6 +666,7 @@ function report(engine) {
     else if ((it.other || []).length) L.push(`   Where:      ${it.other.join(' · ')}`);
     L.push(`   Status:     ${it.status}${it.running ? ' (running)' : ''}${it.done ? ` — you chose: ${it.done}${it.doneMessage ? ` (${it.doneMessage})` : ''}` : ''}`);
     L.push(`   Signed by:  ${it.signer || 'nobody / unknown'}   Size: ${it.size || 0} bytes`);
+    if (it.severityText) L.push(`   Microsoft:  ${it.severityText}`);
     if (it.sha256) L.push(`   SHA-256:    ${it.sha256}`);
     L.push(`   Found:      ${it.source === 'memory' ? 'by Defender’s memory check' : 'by this scan'}`);
     for (const x of it.reasons) L.push(`     ${x}`);

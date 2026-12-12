@@ -669,6 +669,8 @@ function applyMonitoring() {
 let demoFps = 142;
 let statsTick = 0;
 let lastStats = null;
+let capAboveSince = 0;
+let gameWasRunning = false;
 let lastRunLog = [];
 let runQuiet = false;
 // Linux: the real tuning engine, live sensors, the Game Booster and the cache cleaner.
@@ -703,14 +705,23 @@ function telemetryTick() {
       f = lastStats ? lastStats.fps : fps.read();
     }
   }
+  // A game that keeps presenting above the cap means RTSS is not hooked into it, even though its status
+  // says the cap is set. Ten seconds in a row is enough to say so instead of promising a cap that is not there.
+  if (s.fpsLimitOn && f && f.live !== false && !isDesktopApp(f.app) && f.fps > s.fpsLimit + Math.max(3, s.fpsLimit * 0.03)) {
+    if (!capAboveSince) capAboveSince = Date.now();
+  } else capAboveSince = 0;
+  const capWarning = capAboveSince && Date.now() - capAboveSince >= 10000
+    ? `The game is showing ${f.fps} FPS, above your ${s.fpsLimit} FPS cap. RTSS may not be hooked into this game yet. Try borderless or windowed mode, or restart the game.`
+    : null;
   const tl = tools.status();
   const stats = {
     ...t,
     fps: f,
     fpsEnabled: s.fpsCounter,
     tempEnabled: s.tempMonitor,
-    fpsReady: DEMO || (tl.presentmon && admin),
-    fpsError: DEMO ? null : fps.lastError,
+    fpsReady: DEMO || !!tl.presentmon,
+    fpsError: DEMO ? null : !s.fpsCounter ? null : tl.presentmon && !admin ? 'The FPS counter needs administrator rights. Restart FrameForge and choose Yes.' : fps.lastError,
+    capWarning,
     sensorsReady: tl.lhm,
     // Memory in use, straight from Windows (no sensor program needed), and the limiter's number for the overlay.
     ramTotal: Math.round((os.totalmem() / 1073741824) * 10) / 10,
@@ -718,6 +729,11 @@ function telemetryTick() {
     cap: s.fpsLimitOn ? s.fpsLimit : null,
   };
   trackLoad(stats);
+  // A game that just started may have made RTSS create a fresh profile with no cap. Check as soon as the
+  // game is recognised instead of waiting for the next one-minute check, so the first minute is capped too.
+  const gaming = gameRunning();
+  if (gaming && !gameWasRunning && s.fpsLimitOn) limiterWatch();
+  gameWasRunning = gaming;
   stats.boost = { ...booster.status(), enabled: boosterEnabled() };
   lastStats = stats;
   booster
@@ -2491,6 +2507,7 @@ async function applyLimiter() {
 let limiterBusy = false;
 let limiterFails = 0;
 let limiterNextTry = 0;
+let limiterProfiles = 0; // profiles RTSS knew at the last good apply
 // A limiter that cannot be applied right now (RTSS mid-install, winget busy, a game holding it) is tried again
 // later instead of being abandoned: 2, 4, 8, 16, then every 30 minutes, so the cap always ends up in place.
 const LIMITER_BACKOFF = [2, 4, 8, 16, 30];
@@ -2499,7 +2516,12 @@ async function limiterWatch() {
   if (!s.fpsLimitOn || limiterBusy || busy || Date.now() < limiterNextTry) return;
   limiterBusy = true;
   try {
-    if (await fplimit.drifted(s.fpsLimit)) {
+    const st = await fplimit.status();
+    // Re-apply when RTSS has learned a new game since the last apply: that fresh profile has no cap, and
+    // would otherwise run uncapped even though the global template below it holds the right number.
+    const needs = fplimit.needsApply(st, s.fpsLimit, limiterProfiles);
+    limiterProfiles = Number(st.profiles || 0);
+    if (needs) {
       const r = await applyLimiter();
       if (r.ok) {
         limiterFails = 0;

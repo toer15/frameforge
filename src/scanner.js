@@ -196,54 +196,104 @@ function kindOf(name) {
   return 'malware';
 }
 
-// Where a file lives says a lot.
+// Where a file lives says a lot. `risky` marks the folders malware often hides in, so a generic detection there
+// is treated as a real threat instead of being waved through as a false alarm.
 function locationOf(p) {
   const l = String(p).toLowerCase();
-  if (/\\appdata\\local\\temp\\|\\windows\\temp\\|\\\$recycle\.bin\\|\\users\\public\\/.test(l)) return { score: -2, text: 'It sits in a temporary or shared folder — a place malware often hides.' };
-  if (/\\appdata\\roaming\\[^\\]+$|\\programdata\\[^\\]+$|\\appdata\\local\\[^\\]+$/.test(l)) return { score: -2, text: 'It sits loose in AppData/ProgramData — a place malware often hides.' };
-  if (/\\downloads\\/.test(l)) return { score: -1, text: 'It’s in your Downloads folder.' };
-  if (/^[a-z]:\\program files( \(x86\))?\\|\\steamapps\\common\\|\\epic games\\|\\gog games\\|\\xboxgames\\|\\windowsapps\\|\\riot games\\|\\battle\.net\\/.test(l)) return { score: 1, text: 'It’s installed where programs and games normally live.' };
-  return { score: 0, text: '' };
+  if (/\\appdata\\local\\temp\\|\\windows\\temp\\|\\\$recycle\.bin\\|\\users\\public\\/.test(l)) return { score: -2, risky: true, text: 'It sits in a temporary or shared folder — a place malware often hides.' };
+  if (/\\appdata\\roaming\\[^\\]+$|\\programdata\\[^\\]+$|\\appdata\\local\\[^\\]+$/.test(l)) return { score: -2, risky: true, text: 'It sits loose in AppData/ProgramData — a place malware often hides.' };
+  if (/\\start menu\\programs\\startup\\/.test(l)) return { score: -2, risky: true, text: 'It starts with Windows — a favourite place for malware.' };
+  if (/^[a-z]:\\[^\\]+$/.test(l)) return { score: -2, risky: true, text: 'It sits loose at the root of a drive — a place malware often hides.' };
+  if (/\\downloads\\/.test(l)) return { score: -1, risky: true, text: 'It’s in your Downloads folder.' };
+  if (/\\windows\\system32\\|\\windows\\syswow64\\/.test(l)) return { score: -1, risky: true, text: 'It sits in a Windows system folder — a place malware often hides.' };
+  if (/^[a-z]:\\program files( \(x86\))?\\|\\steamapps\\common\\|\\epic games\\|\\gog games\\|\\xboxgames\\|\\windowsapps\\|\\riot games\\|\\battle\.net\\/.test(l)) return { score: 1, risky: false, text: 'It’s installed where programs and games normally live.' };
+  return { score: 0, risky: false, text: '' };
+}
+
+const SEVERITY_TEXT = { 1: 'Low', 2: 'Moderate', 4: 'High', 5: 'Severe' };
+function severityText(n) {
+  return SEVERITY_TEXT[Number(n)] || '';
 }
 
 /**
- * Real threat, false positive, unwanted program or unsure — and why.
- * signals: { exists, signed, signer, known (database hit), running }
+ * What Microsoft Defender itself says about each threat it recorded: ThreatName → SeverityID (1 low, 2 moderate,
+ * 4 high, 5 severe). One cheap PowerShell query; it makes the verdict less of a guess.
  */
-function verdict(threat, file, s) {
+async function threatSeverity() {
+  if (DEMO) {
+    return {
+      'trojan:win32/lumma.ga!mtb': 5,
+      'trojan:win32/coinminer!mtb': 4,
+      'trojan:win32/wacatac.b!ml': 2,
+      'program:win32/contebrew.a!ml': 2,
+      'hacktool:win32/winring0': 3,
+    };
+  }
+  if (!IS_WIN) return {};
+  try {
+    const r = await ps(`${UTF8}$r = Get-MpThreat | %{ [pscustomobject]@{ n = [string]$_.ThreatName; s = [int]$_.SeverityID } }; @($r) | ConvertTo-Json -Compress`, { timeout: 30000 });
+    const out = {};
+    for (const x of [].concat(JSON.parse(r.stdout || '[]'))) {
+      const n = String(x.n || '').toLowerCase();
+      if (n) out[n] = Number(x.s) || 0;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Real threat, false alarm, unwanted program or unsure — and why.
+ * signals: { exists, signed, signer, known (database hit), running, severity }
+ */
+function verdict(threat, file, s = {}) {
   const n = parseName(threat);
   const kind = kindOf(threat);
   const reasons = [];
   if (kind === 'test') return { verdict: 'test', score: 0, reasons: ['This is the EICAR test file: a harmless file every antivirus detects on purpose, to prove it works.'] };
-  let score = 0;
-  if (s.known) {
-    score += 3;
-    reasons.push(`+ Found in the known-software database (${s.known.source || 'NIST NSRL / Windows builds'}) — a listed, legitimate file.`);
-  }
-  if (s.signed) {
-    score += 2;
-    reasons.push(`+ Digitally signed by ${s.signer || 'its publisher'} — Windows checked the signature and it’s valid.`);
-  } else if (s.exists && /\.(exe|dll|sys|scr|com|msi)$/i.test(file)) {
-    score -= 1;
-    reasons.push('− Not digitally signed, so its publisher can’t be confirmed.');
-  }
+
   const generic = ['ml', 'cl', 'pz', 'rfn'].includes(n.suffix) || GENERIC.test(n.family);
-  if (generic) {
-    score += 1;
-    reasons.push(`+ “${threat}” is a generic guess (${n.suffix === 'ml' ? 'machine-learning' : n.suffix === 'cl' ? 'cloud reputation' : 'generic family name'}), not a known virus — this kind of detection causes most false positives.`);
-  } else if (kind === 'malware' && n.family) {
-    score -= 3;
-    reasons.push(`− Matches a known malware family: ${n.family}.`);
-  }
+  const signed = !!s.signed;
+  const known = !!s.known;
+  const trusted = signed && known;
+  const severity = Number(s.severity) || 0;
   const loc = locationOf(file);
+
+  if (known) reasons.push(`+ Found in the known-software database (${s.known.source || 'NIST NSRL / Windows builds'}) — a listed, legitimate file.`);
+  if (signed) reasons.push(`+ Digitally signed by ${s.signer || 'its publisher'} — Windows checked the signature and it’s valid.`);
+  else if (s.exists && /\.(exe|dll|sys|scr|com|msi|bat|cmd|ps1|vbs|vbe|js|jse|hta|wsf|lnk|jar|cpl|pif)$/i.test(file || '')) reasons.push('− Not digitally signed, so its publisher can’t be confirmed.');
+  if (severity) reasons.push(`Microsoft rates this detection ${severityText(severity) || severity}.`);
+  if (generic) reasons.push(`+ “${threat}” is a generic ${n.suffix === 'ml' ? 'machine-learning' : n.suffix === 'cl' ? 'cloud-reputation' : 'family-name'} guess, not a named virus.`);
+  else if (kind === 'malware' && n.family) reasons.push(`− Matches a known malware family: ${n.family}.`);
   if (loc.text) reasons.push(`${loc.score > 0 ? '+' : '−'} ${loc.text}`);
-  score += loc.score;
   if (s.running) reasons.push('! It’s running right now.');
   if (!s.exists) reasons.push('· The file isn’t on the disk any more (quarantined or removed), so only the detection name could be checked.');
+
   let v;
-  if (kind === 'unwanted') v = score >= 4 ? 'fp' : 'pua';
-  else v = score >= 4 ? 'fp' : score >= 2 || (generic && score >= 0) ? 'unsure' : 'real';
-  return { verdict: v, score, reasons };
+  if (kind === 'unwanted') {
+    v = 'pua';
+    reasons.push('FrameForge treats this as an unwanted or risky program, not a virus. It is kept unless you choose to remove it.');
+  } else if (!file) {
+    v = 'real';
+    reasons.push('Defender found this in memory or the registry, not in a file — that is an active threat.');
+  } else if (trusted && generic) {
+    v = 'fp';
+    reasons.push('A signed file from a known publisher with a generic name is almost always a false alarm. FrameForge keeps it.');
+  } else if (trusted && !generic) {
+    v = severity >= 4 ? 'unsure' : 'fp';
+    reasons.push(severity >= 4 ? 'A precise malware name on a signed, known file is unusual. Check it before you decide.' : 'A precise malware name on a signed, known file is almost certainly a false alarm.');
+  } else if (signed && generic) {
+    v = 'unsure';
+    reasons.push('A signed file with a generic detection can still be malware, but false alarms are common. Check the signer and the folder.');
+  } else if (generic && !loc.risky && severity < 4) {
+    v = 'unsure';
+    reasons.push('The file is in a normal program folder and the name is a guess. It could be a false alarm; check the signer before you delete.');
+  } else {
+    v = 'real';
+    reasons.push(generic ? 'An unsigned file, in a place malware often uses, with a generic malware detection: that is very likely a real threat.' : 'This is a named malware detection, so FrameForge treats it as a real threat.');
+  }
+  return { verdict: v, score: 0, reasons };
 }
 
 // ---------------------------------------------------------------- File facts: hash, signature, known-software database
@@ -543,17 +593,19 @@ async function autostartFiles() {
   return { files: [...seen.values()], running };
 }
 
-function quickFolders() {
-  const env = process.env;
-  const home = os.homedir();
+/** Folder list for the quick check, before checking what exists. Exported so the tests can see the coverage. */
+function quickFolderCandidates(env = process.env, home = os.homedir()) {
   const la = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
   const ra = env.APPDATA || path.join(home, 'AppData', 'Roaming');
   const list = [
     path.join(home, 'Downloads'),
     path.join(home, 'Desktop'),
+    path.join(la, 'Programs'), // apps installed for this user only
     env.TEMP || path.join(la, 'Temp'),
+    path.join(la, 'Microsoft', 'Windows', 'INetCache', 'Content.Outlook'), // attachments saved by Outlook
     path.join(env.SystemRoot || 'C:\\Windows', 'Temp'),
     ra,
+    path.join(ra, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'StartUp'), // the current user's own startup folder
     path.join(env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'StartUp'),
     env.PUBLIC || 'C:\\Users\\Public',
   ];
@@ -572,9 +624,46 @@ function quickFolders() {
   try {
     for (const prof of fs.readdirSync(ff)) if (fs.existsSync(path.join(ff, prof, 'extensions'))) list.push(path.join(ff, prof, 'extensions'));
   } catch {}
-  const existing = [...new Set(list.filter((p) => p && fs.existsSync(p)))];
+  return list;
+}
+function quickFolders() {
+  const existing = [...new Set(quickFolderCandidates().filter((p) => p && fs.existsSync(p)))];
   // Leave out folders that sit inside another one on the list.
   return existing.filter((p) => !existing.some((o) => o !== p && p.toLowerCase().startsWith(o.toLowerCase() + '\\')));
+}
+
+/** Loose .exe/.dll/.script files at the root of each drive: small in number, high in risk. */
+async function rootLooseFiles() {
+  if (DEMO || !IS_WIN) return [];
+  const risky = /\.(exe|dll|sys|scr|com|bat|cmd|ps1|vbs|vbe|js|jse|hta|wsf|msi|pif|cpl|jar|lnk)$/i;
+  let roots = [];
+  try {
+    roots = (await require('./drives').list()).filter((d) => d.virus).map((d) => d.root);
+  } catch {}
+  if (!roots.length) roots = [`${process.env.SystemDrive || 'C:'}\\`];
+  const out = [];
+  for (const root of roots) {
+    let list = [];
+    try {
+      list = await fsp.readdir(root, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const d of list) if (d.isFile() && risky.test(d.name) && !/^(pagefile|hiberfil|swapfile)\.sys$/i.test(d.name)) out.push(path.join(root, d.name));
+  }
+  return out;
+}
+
+/**
+ * How many Defender scans to run at once. Each one is a separate process; four folder scans keep an SSD busy
+ * without turning a slower hard drive into a queue of random reads. Background scans stay at two.
+ */
+function scanWorkers(background = false) {
+  const cores = (os.cpus() || []).length || 4;
+  if (background) return { files: 2, folders: 2 };
+  const folders = Math.min(4, Math.max(2, cores - 2));
+  const files = Math.min(6, folders + 2);
+  return { files, folders };
 }
 
 /** Drives the user can pick for a custom scan: internal disks and USB sticks / external drives. */
@@ -628,9 +717,9 @@ async function walk(root, st) {
 /**
  * Turn counted folders into roughly `max` scan jobs. Every job starts Microsoft Defender's engine, which costs
  * one to two seconds, so a tree full of tiny folders (Windows\WinSxS, node_modules…) must not become thousands of
- * jobs. The job size starts at ~1/120th of everything and doubles until the count fits.
+ * jobs. Fewer, larger jobs are faster; the caller decides how many. The job size doubles until the count fits.
  */
-function planScan(roots, total, max = 120) {
+function planScan(roots, total, max = 48) {
   let limit = Math.max(15000, Math.ceil((total || 0) / Math.max(1, max)));
   let jobs = [];
   for (let i = 0; i < 8; i++) {
@@ -890,6 +979,8 @@ module.exports = {
   parseName,
   kindOf,
   TYPE_INFO,
+  severityText,
+  threatSeverity,
   verdict,
   sha256,
   signatures,
@@ -901,6 +992,9 @@ module.exports = {
   fixCheck,
   autostartFiles,
   quickFolders,
+  quickFolderCandidates,
+  rootLooseFiles,
+  scanWorkers,
   walk,
   planChunks,
   planScan,

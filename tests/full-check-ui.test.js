@@ -70,13 +70,14 @@ test('Full check covers every drive: SSD, hard drive, external drive and USB sti
       const chips = {};
       for (const r of document.querySelectorAll('#ckDrives .dv-item')) chips[r.dataset.drive] = [...r.querySelectorAll('.dv-chk')].map(c => c.textContent);
       const big = CL.cats.find(c => c.id === 'big_files');
-      return { mode: CL.mode, steps: { ...CK.steps }, chips, big: big.items.map(i => i.name).sort(), virusDrives: (VIRUS.done || {}).drives, step1: document.querySelector('[data-step="junk"] small').textContent };
+      return { mode: CL.mode, steps: { ...CK.steps }, chips, big: big.items.map(i => i.name).sort(), virusDrives: (VIRUS.done || {}).drives, virusCounts: (VIRUS.done || {}).counts, step1: document.querySelector('[data-step="junk"] small').textContent };
     })()`);
     assert.equal(done.mode, 'full');
     assert.equal(done.steps.junk, 'done');
     assert.equal(done.steps.programs, 'done');
     assert.ok(['done', 'found'].includes(done.steps.virus));
     assert.deepEqual(done.virusDrives, ['C:\\', 'D:\\', 'E:\\', 'F:\\'], 'the virus scan went through every drive, the USB stick too');
+    assert.deepEqual(done.virusCounts, { real: 2, fp: 1, pua: 2, unsure: 0, test: 0 }, 'full check finds both unwanted tools too');
     for (const d of ['C:', 'D:', 'E:']) {
       assert.match(done.chips[d][0], /Big files: [\d,]+ files? looked at$/, `${d} looked through completely`);
       assert.equal(done.chips[d][1], 'Virus scan: every file');

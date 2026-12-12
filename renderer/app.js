@@ -419,7 +419,7 @@ function showFps(s) {
     txt('#tFpsSub', `${s.fps.app} · ${s.fps.live === false ? 'last reading' : 'LIVE'} · 1% low ${s.fps.low1}`);
   } else {
     txt('#tFps', null);
-    txt('#tFpsSub', !s.fpsEnabled ? 'FPS counter is off' : !s.fpsReady ? 'Needs the FPS engine' : s.fpsError ? 'The FPS engine stopped — retrying' : 'Waiting for frames — menus and lobbies count');
+    txt('#tFpsSub', !s.fpsEnabled ? 'FPS counter is off' : !s.fpsReady ? 'Needs the FPS engine' : s.fpsError ? String(s.fpsError).slice(0, 90) : 'Waiting for frames — menus and lobbies count');
   }
 }
 ff.onFps(showFps);
@@ -429,6 +429,7 @@ ff.onStats((s) => {
   // The Home page's temperature/FPS widgets are Windows-only; on Linux the Linux page is the one drawing
   // the same numbers. Returning here keeps the hidden page from costing a repaint every second.
   if (INFO && INFO.linux) return;
+  updateLimiterLive({ graph: true });
   if ($('#view-limiter') && !$('#view-limiter').classList.contains('hidden')) drawOverlayPreview(true);
   showFps(s);
   const showT = s.tempEnabled;
@@ -603,6 +604,7 @@ ff.onFps((fps) => {
   if (!lastStats) return;
   lastStats = { ...lastStats, ...fps };
   if ($('#view-limiter') && !$('#view-limiter').classList.contains('hidden')) {
+    updateLimiterLive();
     FFOverlay.pushStability(ovState, lastStats);
     drawOverlayPreview();
   }
@@ -1742,6 +1744,75 @@ ff.onPresetChanged(async (st) => {
 
 /* ---------- FPS limiter ---------- */
 let LIMITER_BUSY = false;
+/* Live readings at the top of the FPS tab. The FPS number is fed by the 250 ms stream, the sensors by
+   the 1 s telemetry message, so this panel shows the same current numbers as the in-game overlay. */
+let limGraphState = FFOverlay.createState();
+let limGraphApp = '';
+function limiterLiveOpen() {
+  const v = $('#view-limiter');
+  return !!v && !v.classList.contains('hidden');
+}
+function updateLimiterLive({ graph = false } = {}) {
+  if (!limiterLiveOpen()) return;
+  const st = lastStats || {};
+  const cfg = S || {};
+  const f = st.fpsEnabled && st.fps && Number(st.fps.fps) > 0 ? st.fps : null;
+  const hw = !!cfg.tempMonitor;
+  const cap = cfg.fpsLimitOn ? Number(cfg.fpsLimit) : 0;
+  const live = !!f && f.live !== false;
+  const state = !st.fpsEnabled
+    ? 'FPS counter is off'
+    : f
+      ? live ? 'Live frames' : 'Last real reading'
+      : st.fpsError ? 'FPS engine needs attention' : st.fpsReady ? 'Waiting for a game' : 'FPS engine not installed';
+  txt('#limLiveState', state);
+  txt('#limLiveApp', f && f.app ? f.app : st.fpsError ? String(st.fpsError).slice(0, 90) : '');
+  const dot = $('#limLiveDot');
+  if (dot) dot.className = `lim-live-dot${live ? ' live' : f ? ' stale' : ''}`;
+  txt('#limFps', f ? f.fps : null);
+  txt('#limFpsSub', f
+    ? `1% low ${f.low1} · ${f.frametime != null ? f.frametime : (1000 / f.fps).toFixed(1)} ms average`
+    : !st.fpsEnabled ? 'Turn it on below' : st.fpsError ? 'See Home for the reason' : 'Start a game; menus and lobbies count');
+  txt('#limFrame', f ? (1000 / f.fps).toFixed(1) : null);
+  txt('#limGpuTemp', hw ? st.gpuTemp : null);
+  txt('#limCpuTemp', hw ? st.cpuTemp : null);
+  cls('#limGpuTemp', hw ? tempClass(st.gpuTemp) : '');
+  cls('#limCpuTemp', hw ? tempClass(st.cpuTemp) : '');
+  txt('#limGpuSub', hw ? `Load ${st.gpuLoad != null ? st.gpuLoad + '%' : '—'}` : 'Temperatures are off');
+  txt('#limCpuSub', hw ? `Load ${st.cpuLoad != null ? st.cpuLoad + '%' : '—'}` : 'Temperatures are off');
+  const vram = hw && st.vramUsed != null ? `${(st.vramUsed / 1024).toFixed(st.vramUsed >= 10240 ? 0 : 1)} GB` : null;
+  txt('#limVram', vram);
+  txt('#limFan', hw ? [st.gpuPower != null ? `${Math.round(st.gpuPower)} W` : '', st.gpuFan != null ? `${Math.round(st.gpuFan)} RPM` : ''].filter(Boolean).join(' · ') || 'No power or fan reading' : '');
+  txt('#limCap', cap ? cap : 'Off');
+  txt('#limCapSub', !cap ? 'No cap set' : st.capWarning ? 'Above cap — read below' : 'RTSS keeps this in place');
+  const warn = st.capWarning || '';
+  const warning = $('#limLiveWarn');
+  if (warning) {
+    warning.textContent = warn;
+    warning.classList.toggle('hidden', !warn);
+  }
+  if (!graph) return;
+  const box = $('#limGraph');
+  if (!box) return;
+  if (!f) {
+    limGraphState = FFOverlay.createState();
+    limGraphApp = '';
+    box.innerHTML = '';
+    return;
+  }
+  const app = String(f.app || '');
+  if (app !== limGraphApp) {
+    limGraphState = FFOverlay.createState();
+    limGraphApp = app;
+  }
+  FFOverlay.push(limGraphState, { fpsEnabled: true, fps: f });
+  box.innerHTML = FFOverlay.html(
+    { fpsEnabled: true, fps: f, tempEnabled: false },
+    { overlayItems: ['graph'], overlayStyle: 'panel', overlayAccent: '#3fd8ff', overlayOpacity: 0, overlayScale: 100, overlayFont: 'rajdhani', overlayCorner: 'square', overlayMargin: 0 },
+    limGraphState
+  );
+}
+
 function limiterState(sel, text, cls = '') {
   const el = $(sel);
   if (!el) return;
@@ -1859,6 +1930,7 @@ async function refreshLimiter() {
     apply.disabled = !on || LIMITER_BUSY;
     apply.textContent = LIMITER_BUSY ? 'Applying…' : active ? 'Apply again' : 'Set up and apply';
   }
+  updateLimiterLive({ graph: true });
 }
 
 $('#limiterRefreshBtn').onclick = async () => {
@@ -2559,10 +2631,10 @@ const RES_FILTERS = [
   ['all', 'All', () => true],
   ['todo', 'Needs your choice', (i) => i.status === 'active' && !i.done && ['real', 'unsure', 'pua', 'test'].includes(i.verdict)],
   ['threats', 'Threats', (i) => ['real', 'unsure'].includes(i.verdict)],
-  ['unwanted', 'Unwanted programs', (i) => i.verdict === 'pua'],
-  ['fp', 'False positives', (i) => i.verdict === 'fp'],
+  ['unwanted', 'Unwanted, not viruses', (i) => i.verdict === 'pua'],
+  ['fp', 'False alarms', (i) => i.verdict === 'fp'],
 ];
-const VLABEL = { real: 'Real threat', unsure: 'Probably a threat', pua: 'Unwanted program', fp: 'False positive', test: 'Test file' };
+const VLABEL = { real: 'Real virus', unsure: 'Check this', pua: 'Not a virus', fp: 'False alarm', test: 'Test file' };
 const ALABEL = { quarantine: 'Quarantine', delete: 'Delete', keep: 'Keep', allow: 'Keep & allow', keepq: 'Leave in quarantine', restore: 'Restore' };
 const STLABEL = { active: 'On the disk', quarantined: 'In Defender’s quarantine', removed: 'Already removed by Defender', gone: 'No longer on the disk', allowed: 'Allowed', ffquarantined: 'Quarantined by FrameForge', deleted: 'Deleted' };
 const mins = (sec) => {
@@ -2595,9 +2667,10 @@ async function refreshScan(refresh = false) {
   const t = SCAN.totals || {};
   $('#totCounts').innerHTML = cnt(t.all, 'detections in total');
   $('#totGrid').innerHTML = [
-    ['real', (t.real || 0) + (t.unsure || 0), 'real threats'],
-    ['fp', t.fp || 0, 'false positives'],
-    ['pua', t.pua || 0, 'unwanted programs'],
+    ['real', t.real || 0, 'real viruses'],
+    ['unsure', t.unsure || 0, 'need a check'],
+    ['pua', t.pua || 0, 'not viruses'],
+    ['fp', t.fp || 0, 'false alarms'],
     ['test', t.test || 0, 'test files'],
   ]
     .map(([c, n, l]) => `<div class="tot ${c}"><b>${n}</b><span>${l}</span></div>`)
@@ -2748,7 +2821,7 @@ function showScanRun(p) {
   $('#srElapsed').textContent = clock(p.elapsedSec || 0);
   $('#srFound').textContent = p.found || 0;
   $('#srFill').style.width = `${Math.round((p.pct || 0) * 100)}%`;
-  $('#srCurrent').textContent = p.current ? `Now: ${p.current}` : '';
+  $('#srCurrent').textContent = p.current ? `Now: ${p.current}${p.speed ? ` · ${p.speed.toLocaleString()} files/s` : ''}` : '';
 }
 ff.scan.onProgress((p) => {
   if (!p) return;
@@ -2903,9 +2976,10 @@ function renderResults() {
   $('#resTitle').textContent = r.cancelled ? 'Scan stopped' : n ? `${SCANNAME[r.type]} finished — ${n} detection${n === 1 ? '' : 's'} to review` : `${SCANNAME[r.type]} finished — no new threats`;
   $('#resSub').textContent = `${r.filesChecked.toLocaleString()} file${r.filesChecked === 1 ? '' : 's'} checked in ${mins(r.durationSec)}${r.folder ? ` · ${r.folder}` : ''} · ${new Date(r.endedAt).toLocaleString()}${skipped ? ` · ${skipped} already handled` : ''}${(r.notes || []).length ? ` · ${r.notes.join(' ')}` : ''}`;
   $('#resTiles').innerHTML = [
-    ['real', (c.real || 0) + (c.unsure || 0), 'real threats'],
-    ['fp', c.fp || 0, 'false positives'],
-    ['pua', c.pua || 0, 'unwanted programs'],
+    ['real', c.real || 0, 'real viruses'],
+    ['unsure', c.unsure || 0, 'need a check'],
+    ['pua', c.pua || 0, 'not viruses'],
+    ['fp', c.fp || 0, 'false alarms'],
     ['test', c.test || 0, 'test files'],
   ]
     .map(([k, n, l]) => `<div class="tot ${k}"><b>${n}</b><span>${l}</span></div>`)
@@ -2922,9 +2996,10 @@ function renderResults() {
     $('#resList').innerHTML = shown
       .map((it) => {
         const status = STLABEL[it.status] || it.status;
-        const found = it.source === 'defender' ? `by Microsoft Defender on ${new Date(it.detectedAt).toLocaleDateString()}` : it.source === 'memory' ? 'by Defender’s memory check in this scan' : 'by this scan';
+        const found = it.source === 'defender' ? `by Microsoft Defender on ${new Date(it.detectedAt).toLocaleDateString()}` : it.source === 'memory' ? 'by Defender’s memory check in this scan' : it.source === 'quick' ? 'by Defender’s own quick check in this scan' : 'by this scan';
         const facts = [
           `Signed by: <b>${it.signer ? esc(it.signer) : it.status === 'active' ? 'nobody (not signed)' : 'unknown'}</b>`,
+          it.severityText ? `Microsoft rating: <b>${esc(it.severityText)}</b>` : '',
           `Size: <b>${sizeStr(it.size)}</b>`,
           `Known-software database: <b>${it.known ? `listed (${esc(it.known.source)})` : LOOKUP_TEXT[it.lookup] || 'not checked'}</b>`,
           `Found: <b>${found}</b>`,

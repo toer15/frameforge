@@ -85,7 +85,7 @@ test('Quick check runs junk, programs and virus steps; startup switch and Close 
         await new Promise(r => setTimeout(r, 100));
       }
       return { step: CK.step, steps: { ...CK.steps }, title: document.querySelector('#ckTitle').textContent, virus: document.querySelector('#ckVirus').textContent,
-        results: !document.querySelector('#scanModal').classList.contains('hidden'), open: VIRUS.done && VIRUS.done.open,
+        results: !document.querySelector('#scanModal').classList.contains('hidden'), open: VIRUS.done && VIRUS.done.open, counts: VIRUS.done && VIRUS.done.counts,
         startup: [...document.querySelectorAll('[data-pgstart]')].map(b => b.closest('.cl-item').querySelector('h3').textContent),
         heavy: [...document.querySelectorAll('[data-hvclose]')].length, junk: document.querySelectorAll('#clGroups .cl-item').length };
     })()`);
@@ -93,6 +93,8 @@ test('Quick check runs junk, programs and virus steps; startup switch and Close 
     assert.deepEqual(done.steps, { junk: 'done', programs: 'done', virus: 'found' });
     assert.match(done.title, /Quick check — finished/);
     assert.ok(done.open > 0, 'the demo virus scan finds threats');
+    // The demo contains two real threats, one signed known-good false alarm and one unwanted tool.
+    assert.deepEqual(done.counts, { real: 2, fp: 1, pua: 1, unsure: 0, test: 0 });
     assert.match(done.virus, /to remove/);
     assert.equal(done.results, true, 'the results window opens to remove them');
     assert.ok(done.startup.some((t) => /Discord/.test(t)));

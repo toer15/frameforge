@@ -78,6 +78,17 @@ test('1% low follows the slowest frames, not the average', () => {
   assert.ok(s.low1 < s.fps, `1% low ${s.low1} should be below ${s.fps}`);
 });
 
+test('two swapchains are not added together: the busiest one is the real frame rate', () => {
+  const r = new FpsReader();
+  r.onLine('Application,ProcessID,SwapChainAddress,MsBetweenPresents');
+  // A game and its separate menu/UI swapchain, presenting at the same time.
+  for (let i = 0; i < 60; i++) r.onLine('game.exe,123,0xAAA,16.667');
+  for (let i = 0; i < 144; i++) r.onLine('game.exe,123,0xBBB,6.944');
+  const s = r.read();
+  assert.equal(s.fps, 144, 'not 204 FPS from adding both swapchains');
+  assert.equal(s.app, 'game');
+});
+
 test('the reader stops cleanly without PresentMon', async () => {
   const r = new FpsReader();
   feed(r, 'game.exe', 16.667, 10, 1000);

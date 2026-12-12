@@ -1,3 +1,13 @@
+**FrameForge 1.23.0: a sharper virus check and a truly live FPS limiter**
+
+- **Virus check:** the quick check now looks first where malware actually runs — running programs, startup, browser add-ons, Downloads, Desktop, Temp, AppData, your own program folders and loose files on each drive — and runs Defender’s memory and startup check while it counts files. The full check still reads every file on every drive, but counts drives at the same time and runs Defender’s own quick check alongside the file scan, so it finishes sooner without skipping anything.
+- **Real viruses versus false alarms:** signed and known-good files, and Defender’s generic heuristic hits, are marked **False alarm**. Unsigned files in risky folders stay **Real virus**. Defender “Unwanted” programs are labelled **Not a virus** and are kept by default. Unclear cases say **Check this**, and every result shows Microsoft’s own severity rating. Failed and skipped files are counted honestly instead of being hidden.
+- **FPS counter:** a game that presents through more than one swapchain is no longer added together, so the number is the real frame rate, not an inflated one. Home and the overlay still update four times a second, and a missing-administrator-rights message now explains a blank counter instead of blaming the engine.
+- **FPS tab is live:** it now shows current FPS, 1% low, frame time, GPU and CPU temperatures and loads, video memory, power/fan readings, the game name, your cap and a live FPS graph — the same readings as the overlay, updating in real time.
+- **Limiter:** FrameForge now notices when RTSS learns a new game profile and re-applies the cap without waiting for a manual apply, checks again as soon as a game starts, and warns you if a game keeps running above your cap for ten seconds (RTSS is not hooked into it — try borderless mode or restart the game).
+- This release focuses on Windows. The Linux work from 1.20–1.22 stays as shipped.
+
+## Previous release
 **FrameForge 1.22.1: Auto Mode owns the sign-in entry, and Restart PC really restarts**
 
 - **Fixed in 1.22.1: Linux autostart actually runs.** The 1.22.0 build treated Linux as the Windows demo path when syncing the sign-in entry, so the entry was never installed or removed. It now uses the real Linux path. The hidden-launch smoke test caught this before the Linux assets were published.

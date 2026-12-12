@@ -35,6 +35,19 @@ function clamp(n) {
   return Number.isFinite(v) ? Math.min(MAX, Math.max(MIN, v)) : 60;
 }
 
+/**
+ * Does RTSS need another apply? True when it is missing, stopped, has its own limiter off, shows a different
+ * number, or has learned a game profile since the last apply. A profile created after the cap was applied has
+ * no cap of its own and would beat the global template, so that new game needs the cap written to it.
+ */
+function needsApply(status, fps, seenProfiles = 0) {
+  const st = status || {};
+  if (!st.installed || !st.running || st.enabled === false) return true;
+  const want = Number(fps) > 0 ? clamp(fps) : 0;
+  if (Number(st.limit || 0) !== want) return true;
+  return Number(st.profiles || 0) > Number(seenProfiles || 0);
+}
+
 const hasDll = (dir) => !!dir && fs.existsSync(path.join(dir, 'RTSSHooks64.dll'));
 
 async function regDir(key) {
@@ -309,4 +322,4 @@ async function drifted(fps) {
   return !s.running || !s.enabled || s.limit !== clamp(fps);
 }
 
-module.exports = { _hooks: hooks, _profileNames: profileNames, apply, status, drifted, clamp, MIN, MAX, WINGET_ID };
+module.exports = { _hooks: hooks, _profileNames: profileNames, apply, status, drifted, needsApply, clamp, MIN, MAX, WINGET_ID };

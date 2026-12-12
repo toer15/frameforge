@@ -9,6 +9,16 @@ test('limit numbers are kept inside what RTSS and games accept', () => {
   assert.equal(fplimit.clamp('abc'), 60);
 });
 
+test('a new RTSS game profile needs another apply, but a healthy cap does not', () => {
+  const healthy = { installed: true, running: true, enabled: true, limit: 144, profiles: 12 };
+  assert.equal(fplimit.needsApply(healthy, 144, 12), false);
+  assert.equal(fplimit.needsApply(healthy, 144, 11), true, 'RTSS learned a new game: it has no cap yet');
+  assert.equal(fplimit.needsApply({ ...healthy, limit: 60 }, 144, 12), true, 'another tool changed the cap');
+  assert.equal(fplimit.needsApply({ ...healthy, running: false }, 144, 12), true, 'RTSS stopped');
+  assert.equal(fplimit.needsApply({ ...healthy, enabled: false }, 144, 12), true, 'RTSS limiter switched off');
+  assert.equal(fplimit.needsApply({ installed: false }, 144, 12), true, 'not installed');
+});
+
 test('every RTSS game profile is found, and the Global template is never treated as one', () => {
   const fs = require('node:fs');
   const os = require('node:os');
